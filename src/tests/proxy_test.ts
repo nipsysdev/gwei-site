@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
-import { setConfig } from "../config.ts";
+import { ConfigBuilder, resetConfig, setConfig } from "../config.ts";
 import {
   CONTENT_BROWSER_CACHE_CONTROL,
   CONTENT_EDGE_CACHE_CONTROL,
@@ -10,15 +10,10 @@ import { proxyContent } from "../proxy.ts";
 import { urlOf } from "./test_support.ts";
 
 function withDedicatedGateway(hostname: string): Disposable {
-  setConfig({
-    rpcKey: "",
-    rpcKeyFallback: "",
-    dedicatedGateway: hostname,
-    customDomains: new Map(),
-  });
+  setConfig(new ConfigBuilder().dedicatedGateway(hostname).build());
   return {
     [Symbol.dispose]() {
-      setConfig({ rpcKey: "", rpcKeyFallback: "", dedicatedGateway: "", customDomains: new Map() });
+      resetConfig();
     },
   };
 }

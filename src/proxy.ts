@@ -166,8 +166,8 @@ export function resolveIpnsToCid(
 }
 
 async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string | null> {
-  // The owner's node holds fresh IPNS records first, so it is asked first.
-  // The routing V1 CDN serves records for days past freshness.
+  // The owner's node holds fresh IPNS records. The routing V1 CDN serves records for days past
+  // freshness.
   const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
   if (cid) return cid;
   const routed = await resolveViaRoutingV1(peerId);

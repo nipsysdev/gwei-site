@@ -1,13 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { _setClockForTests, _setKvForTests, cacheClear, cacheSet } from "../cache.ts";
-import {
-  CACHE_KEYS,
-  IPFS_GATEWAY_FALLBACKS,
-  OWN_NODE_GATEWAY,
-  SWR_STALE_FACTOR,
-  TTL,
-} from "../constants.ts";
+import { CACHE_KEYS, OWN_NODE_GATEWAY, SWR_STALE_FACTOR, TTL } from "../constants.ts";
 import { proxyContent, resolveIpnsToCid } from "../proxy.ts";
 import { urlOf } from "./test_support.ts";
 
@@ -185,9 +179,7 @@ Deno.test("resolveIpnsToCid: an aborted caller does not poison the cache", async
   // First batch (aborted probe set) yields no CID; the retry batch yields the CID.
   using _f = stub(globalThis, "fetch", () => {
     calls++;
-    return Promise.resolve(
-      calls <= IPFS_GATEWAY_FALLBACKS.length + 1 ? gatewayResponse(null) : gatewayResponse(CID),
-    );
+    return Promise.resolve(calls <= 2 ? gatewayResponse(null) : gatewayResponse(CID));
   });
   const controller = new AbortController();
   controller.abort();
@@ -320,7 +312,7 @@ Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolu
   ]);
 
   assertEquals([firstCid, secondCid], [CID, CID]);
-  assertEquals(calls, IPFS_GATEWAY_FALLBACKS.length + 1);
+  assertEquals(calls, 2);
 });
 
 Deno.test("proxyContent(ipns): a resolved CID is fetched via the IPFS path", async () => {
