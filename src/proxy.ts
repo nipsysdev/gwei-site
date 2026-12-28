@@ -15,8 +15,10 @@ import { cacheGet, cacheSet, dedupe } from "./cache.ts";
 import type { Protocol } from "./types.ts";
 
 function contentGateways(): string[] {
-  const gw = getConfig().dedicatedGateway;
-  return gw ? [`https://${gw}`, ...IPFS_GATEWAY_FALLBACKS] : [...IPFS_GATEWAY_FALLBACKS];
+  const dedicatedGateway = getConfig().dedicatedGateway;
+  return dedicatedGateway
+    ? [`https://${dedicatedGateway}`, ...IPFS_GATEWAY_FALLBACKS]
+    : [...IPFS_GATEWAY_FALLBACKS];
 }
 
 export async function proxyContent(
@@ -31,9 +33,9 @@ export async function proxyContent(
     const cid = await resolveIpnsToCid(ref);
     if (cid) {
       console.info(`[proxy] ${name}: IPNS ${ref} resolved to CID ${cid}`);
-      const gws = contentGateways();
+      const gateways = contentGateways();
       return fetchViaGateways(
-        gws,
+        gateways,
         "/ipfs/",
         "x-ipfs-cid",
         cid,
@@ -68,7 +70,6 @@ export async function proxyContent(
     );
   }
 
-  // swarm
   return fetchViaGateways(
     SWARM_GATEWAYS,
     "/bzz/",
@@ -91,14 +92,14 @@ async function fetchViaGateways(
   search: string,
   accept: string,
 ): Promise<Response | null> {
-  for (const gw of gateways) {
+  for (const gateway of gateways) {
     const controller = new AbortController();
     const timer = setTimeout(
-      () => controller.abort(new Error(`${gw}: headers timeout`)),
+      () => controller.abort(new Error(`${gateway}: headers timeout`)),
       TIMEOUTS.GATEWAY,
     );
     try {
-      const upstream = await fetch(`${gw}${prefix}${ref}${pathname}${search}`, {
+      const upstream = await fetch(`${gateway}${prefix}${ref}${pathname}${search}`, {
         headers: { accept },
         redirect: "follow",
         signal: controller.signal,
@@ -106,7 +107,7 @@ async function fetchViaGateways(
       clearTimeout(timer);
 
       if (!upstream.ok && upstream.status !== 304) {
-        console.warn(`[proxy] ${name}: ${new URL(gw).hostname} → ${upstream.status}`);
+        console.warn(`[proxy] ${name}: ${new URL(gateway).hostname} → ${upstream.status}`);
         await upstream.body?.cancel();
         continue;
       }
@@ -127,14 +128,14 @@ async function fetchViaGateways(
       // ordinary ASCII names unchanged.
       headers.set("x-gwei-name", encodeURIComponent(name));
       headers.set(header, ref);
-      headers.set("x-gateway", new URL(gw).hostname);
+      headers.set("x-gateway", new URL(gateway).hostname);
 
       return new Response(upstream.body, { status: upstream.status, headers });
-    } catch (e) {
+    } catch (error) {
       clearTimeout(timer);
       console.error(
-        `[proxy] ${name}: gateway ${new URL(gw).hostname} failed:`,
-        e instanceof Error ? e.message : String(e),
+        `[proxy] ${name}: gateway ${new URL(gateway).hostname} failed:`,
+        error instanceof Error ? error.message : String(error),
       );
     }
   }
@@ -153,9 +154,8 @@ export function resolveIpnsToCid(
   return dedupe(key, async () => {
     const cid = await resolveIpns(peerId, signal);
     if (signal?.aborted) return cid;
-    // Only a resolved CID must never be served past its fresh TTL, so its
-    // stale window collapses to zero; a null result may go stale — it merely
-    // keeps the /ipns/ fallback serving while a background refresh re-probes.
+    // A stale null is harmless: it keeps the /ipns/ fallback serving while a
+    // refresh re-probes.
     if (cid) {
       cacheSet(key, cid, TTL.CID_RESOLUTION, SWR_NO_STALE_FACTOR);
     } else {
@@ -166,9 +166,8 @@ export function resolveIpnsToCid(
 }
 
 async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string | null> {
-  // The owner's node re-publishes immediately, while the routing V1 endpoint's
-  // CDN serves records for up to two days past their freshness, so the node is
-  // asked first; a hung node falls through within IPNS_OWN_NODE.
+  // The owner's node holds fresh IPNS records first, so it is asked first.
+  // The routing V1 CDN serves records for days past freshness.
   const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
   if (cid) return cid;
   const routed = await resolveViaRoutingV1(peerId);
@@ -182,12 +181,12 @@ async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string
 
 async function resolveViaRoutingV1(peerId: string): Promise<string | null> {
   try {
-    const r = await fetch(`${ROUTING_V1_ENDPOINT}/${peerId}`, {
+    const response = await fetch(`${ROUTING_V1_ENDPOINT}/${peerId}`, {
       headers: { "Accept": "application/vnd.ipfs.ipns-record" },
       signal: AbortSignal.timeout(TIMEOUTS.IPNS_RESOLVE),
     });
-    if (!r.ok) return null;
-    return extractCidFromIpnsRecord(new Uint8Array(await r.arrayBuffer()));
+    if (!response.ok) return null;
+    return extractCidFromIpnsRecord(new Uint8Array(await response.arrayBuffer()));
   } catch {
     return null;
   }
@@ -208,41 +207,42 @@ function extractCidFromIpnsRecord(record: Uint8Array): string | null {
 function readVarint(data: Uint8Array, offset: number): [number, number] {
   let result = 0;
   let shift = 0;
-  let i = offset;
-  while (i < data.length) {
-    const byte = data[i];
+  let index = offset;
+  while (index < data.length) {
+    const byte = data[index];
     result |= (byte & 0x7f) << shift;
-    i++;
+    index++;
     if ((byte & 0x80) === 0) break;
     shift += 7;
   }
-  return [result, i];
+  return [result, index];
 }
 
+// CIDv1 only, deliberately: a CIDv0 root is ignored and the IPNS path serves instead.
 const CIDV1_RE = /^baf[a-z2-7]+$/i;
 
 /** Extract a CIDv1 from a gateway response (x-ipfs-roots → etag → final URL). */
-function extractCid(r: Response): string | null {
-  const roots = r.headers.get("x-ipfs-roots");
+function extractCid(response: Response): string | null {
+  const roots = response.headers.get("x-ipfs-roots");
   if (roots) {
     for (const part of roots.split(",")) {
-      const c = part.trim();
-      if (CIDV1_RE.test(c)) return c;
+      const cid = part.trim();
+      if (CIDV1_RE.test(cid)) return cid;
     }
   }
-  const etag = r.headers.get("etag");
+  const etag = response.headers.get("etag");
   if (etag) {
-    const m = etag.match(/"(baf[a-z2-7]+)"/i);
-    if (m && CIDV1_RE.test(m[1])) return m[1];
+    const match = etag.match(/"(baf[a-z2-7]+)"/i);
+    if (match && CIDV1_RE.test(match[1])) return match[1];
   }
   try {
-    const u = new URL(r.url);
-    const sub = u.hostname.match(/^(baf[a-z2-7]+)\.ipfs\./i);
-    if (sub && CIDV1_RE.test(sub[1])) return sub[1];
-    const p = u.pathname.match(/\/ipfs\/(baf[a-z2-7]+)/i);
-    if (p && CIDV1_RE.test(p[1])) return p[1];
+    const url = new URL(response.url);
+    const subdomainMatch = url.hostname.match(/^(baf[a-z2-7]+)\.ipfs\./i);
+    if (subdomainMatch && CIDV1_RE.test(subdomainMatch[1])) return subdomainMatch[1];
+    const pathnameMatch = url.pathname.match(/\/ipfs\/(baf[a-z2-7]+)/i);
+    if (pathnameMatch && CIDV1_RE.test(pathnameMatch[1])) return pathnameMatch[1];
   } catch {
-    // r.url not parseable — ignore
+    // response.url not parseable — ignore
   }
   return null;
 }
@@ -257,20 +257,20 @@ async function resolveViaGatewayHead(
   try {
     const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
     if (callerSignal) signals.push(callerSignal);
-    const r = await fetch(`${gateway}/ipns/${peerId}/`, {
+    const response = await fetch(`${gateway}/ipns/${peerId}/`, {
       method: "HEAD",
       redirect: "follow",
       signal: AbortSignal.any(signals),
     });
-    if (r.ok) {
-      const cid = extractCid(r);
+    if (response.ok) {
+      const cid = extractCid(response);
       if (cid) {
         console.info(`[ipns] ${peerId} resolved to ${cid} via ${new URL(gateway).hostname}`);
       }
       return cid;
     }
   } catch {
-    // timeout, abort, or network error
+    return null;
   }
   return null;
 }
@@ -294,12 +294,12 @@ function resolveViaGatewayRace(
     const finish = (cid: string | null) => {
       if (settled) return;
       settled = true;
-      for (const c of controllers) c.abort();
+      for (const controller of controllers) controller.abort();
       resolve(cid);
     };
 
-    gateways.forEach(async (gateway, i) => {
-      const signals: AbortSignal[] = [controllers[i].signal];
+    gateways.forEach(async (gateway, index) => {
+      const signals: AbortSignal[] = [controllers[index].signal];
       if (callerSignal) signals.push(callerSignal);
       const cid = await resolveViaGatewayHead(
         gateway,

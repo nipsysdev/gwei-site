@@ -1,16 +1,10 @@
-// Integration tests for the request handler.
-//
-// These test the full request flow (host parsing → resolution → proxy → response)
-// with stubbed `fetch` to simulate RPC and IPFS/IPNS/Swarm gateway responses.
-// IPFS/IPNS contenthashes use real published vectors.
-
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { escapeHtml, handle, harden } from "../handler.ts";
 import { cacheClear } from "../cache.ts";
+import { CONTENT_BROWSER_MAX_AGE, CONTENT_EDGE_MAX_AGE, SECURITY_HEADERS } from "../constants.ts";
 import { ConfigBuilder, resetConfig, setConfig } from "../config.ts";
 
-/** Reset all caches between tests to ensure isolation. */
 function resetState() {
   cacheClear();
 }
@@ -52,7 +46,6 @@ const EMPTY_CONTENTHASH = "0x" +
 // Unsupported codec (e601 = multicodec 0xe6, not IPFS/IPNS/Swarm).
 const UNSUPPORTED_CONTENTHASH = contenthashResponse("e60101701220" + "0".repeat(64));
 
-/** Build a mock RPC JSON response. */
 function rpcResponse(result: string): Response {
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), {
     status: 200,
@@ -60,7 +53,6 @@ function rpcResponse(result: string): Response {
   });
 }
 
-/** Build a mock gateway response. */
 function gatewayResponse(body = "<h1>Hello from IPFS</h1>"): Response {
   return new Response(body, {
     status: 200,
@@ -68,12 +60,10 @@ function gatewayResponse(body = "<h1>Hello from IPFS</h1>"): Response {
   });
 }
 
-/** Whether a URL targets one of the configured RPC endpoints. */
 function isRpcUrl(url: string): boolean {
   return url.includes("0xrpc.io") || url.includes("publicnode") || url.includes("4everland.org");
 }
 
-/** Resolve a fetch input to its URL string. */
 function urlOf(input: URL | Request | string): string {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
@@ -152,9 +142,15 @@ Deno.test("proxied responses carry the security header set", async () => {
 
   const res = await handle(new Request("http://xav.gwei.site/"));
 
-  assertEquals(res.headers.get("x-content-type-options"), "nosniff");
+  assertEquals(
+    res.headers.get("x-content-type-options"),
+    SECURITY_HEADERS["x-content-type-options"],
+  );
   assertEquals(res.headers.get("access-control-allow-origin"), "*");
-  assertEquals(res.headers.get("strict-transport-security"), "max-age=31536000");
+  assertEquals(
+    res.headers.get("strict-transport-security"),
+    SECURITY_HEADERS["strict-transport-security"],
+  );
 });
 
 Deno.test("proxied responses carry exact tracking headers", async () => {
@@ -173,13 +169,11 @@ Deno.test("proxied responses carry browser + edge cache directives", async () =>
 
   const res = await handle(new Request("http://xav.gwei.site/"));
 
-  // Every proxied response revalidates: the name's target can change, so
-  // neither tier serves content stale.
   const browserCache = res.headers.get("cache-control") ?? "";
-  assertStringIncludes(browserCache, "max-age=60");
+  assertStringIncludes(browserCache, `max-age=${CONTENT_BROWSER_MAX_AGE}`);
   assertStringIncludes(browserCache, "must-revalidate");
   const cdnCache = res.headers.get("deno-cdn-cache-control") ?? "";
-  assertStringIncludes(cdnCache, "s-maxage=60");
+  assertStringIncludes(cdnCache, `s-maxage=${CONTENT_EDGE_MAX_AGE}`);
 });
 
 Deno.test("resolution cache: a second request for the same name skips RPC", async () => {
@@ -190,7 +184,6 @@ Deno.test("resolution cache: a second request for the same name skips RPC", asyn
   await handle(new Request("http://xav.gwei.site/"));
   assertEquals(state.rpcCalls, 2);
 
-  // Different path, same name → served from L1, no new RPC calls.
   await handle(new Request("http://xav.gwei.site/about"));
   assertEquals(state.rpcCalls, 2);
 });
@@ -241,7 +234,6 @@ Deno.test("IPNS contenthash: resolves and proxies", async () => {
   assertEquals(res.status, 200);
   assertStringIncludes(await res.text(), "Hello from IPNS");
   assertEquals(res.headers.get("x-ipns-name"), IPNS_REF);
-  // Mutable-name content revalidates quickly with no stale-while-revalidate.
   const browserCache = res.headers.get("cache-control") ?? "";
   assertStringIncludes(browserCache, "must-revalidate");
   assertEquals(browserCache.includes("stale-while-revalidate"), false);
@@ -282,8 +274,6 @@ Deno.test("non-gwei host: returns 404 without calling fetch", async () => {
   assertEquals(fetchCalled, false);
 });
 
-// --- custom-domain aliases -------------------------------------------------
-
 Deno.test("custom domain: resolves the mapped .gwei name and proxies content", async () => {
   resetState();
   setConfig(new ConfigBuilder().customDomains("xav.dev=xav.gwei").build());
@@ -294,7 +284,6 @@ Deno.test("custom domain: resolves the mapped .gwei name and proxies content", a
 
     assertEquals(res.status, 200);
     assertStringIncludes(await res.text(), "Hello from IPFS");
-    // The mapped name is reported, not the host.
     assertEquals(res.headers.get("x-gwei-name"), "xav.gwei");
   } finally {
     resetConfig();
@@ -310,7 +299,6 @@ Deno.test("custom domain: shares the resolution cache with the *.gwei.site host"
     // First hit resolves xav.gwei on-chain (computeId + contenthash).
     await handle(new Request("http://xav.gwei.site/"));
     assertEquals(state.rpcCalls, 2);
-    // Same name via the alias → served from cache, no new RPC.
     await handle(new Request("http://xav.dev/about"));
     assertEquals(state.rpcCalls, 2);
   } finally {
@@ -414,12 +402,9 @@ Deno.test("stampede protection: concurrent requests share one resolution", async
     handle(new Request("http://burst.gwei.site/d")),
   ]);
 
-  for (const r of results) assertEquals(r.status, 200);
-  // Only 2 RPC calls (1 computeId + 1 contenthash), not 10.
+  for (const result of results) assertEquals(result.status, 200);
   assertEquals(state.rpcCalls, 2);
 });
-
-// --- harden / escapeHtml (moved from headers.ts) ----------------------------
 
 Deno.test("escapeHtml: neutralizes all HTML-special characters", () => {
   assertEquals(

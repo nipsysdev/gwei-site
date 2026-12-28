@@ -1,14 +1,3 @@
-// Unit tests for IPNS → CIDv1 resolution (src/proxy.ts) and its integration with
-// the content proxy.
-//
-// Resolution order is: the own node (OWN_NODE_GATEWAY, bounded by
-// TIMEOUTS.IPNS_OWN_NODE), then the routing V1 endpoint, then a
-// HEAD-probe race over the remaining gateways. Fetch is stubbed via
-// `stub(globalThis, "fetch", …)`. To keep caching assertions deterministic
-// across the L1/L2 tiers, tests force the KV tier off and reset all state
-// through the `setup()` disposable; the injected clock ages entries without
-// sleeping.
-
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { _setClockForTests, _setKvForTests, cacheClear, cacheSet } from "../cache.ts";
@@ -70,8 +59,6 @@ function setup(): Disposable {
   };
 }
 
-// --- core behavior ----------------------------------------------------------
-
 Deno.test("resolveIpnsToCid: returns the CID from x-ipfs-roots", async () => {
   using _s = setup();
   using _f = stub(globalThis, "fetch", () => Promise.resolve(gatewayResponse(CID)));
@@ -88,7 +75,7 @@ Deno.test("resolveIpnsToCid: the own node is probed first and its answer short-c
   });
 
   assertEquals(await resolveIpnsToCid("k51qziOwnFirst"), CID);
-  assertEquals(urls.length, 1); // routing V1 and the gateway race never ran
+  assertEquals(urls.length, 1);
   assert(urls[0].startsWith(`${OWN_NODE_GATEWAY}/ipns/`));
 });
 
@@ -153,9 +140,8 @@ Deno.test("resolveIpnsToCid: routing V1 failure falls through to the gateways af
   });
 
   assertEquals(await resolveIpnsToCid("k51qziFallback"), CID);
-  assertEquals(routingCalls, 1); // routing V1 was tried and failed
+  assertEquals(routingCalls, 1);
   assert(racedUrls.length > 0);
-  // the race covers only the gateways after the own node
   for (const url of racedUrls) {
     assert(!url.startsWith(`${OWN_NODE_GATEWAY}/`));
   }
@@ -218,7 +204,6 @@ Deno.test("resolveIpnsToCid: a CIDv0 root is rejected (falls back to IPNS)", asy
       ),
   );
 
-  // CIDv0 intentionally does not match — only CIDv1 is acted upon.
   assertEquals(await resolveIpnsToCid("k51qziV0Root"), null);
 });
 
@@ -246,16 +231,13 @@ Deno.test("resolveIpnsToCid: an aborted caller does not poison the cache", async
       calls <= IPFS_GATEWAY_FALLBACKS.length + 1 ? gatewayResponse(null) : gatewayResponse(CID),
     );
   });
-  const ctrl = new AbortController();
-  ctrl.abort();
-  assertEquals(await resolveIpnsToCid(peerId, ctrl.signal), null);
+  const controller = new AbortController();
+  controller.abort();
+  assertEquals(await resolveIpnsToCid(peerId, controller.signal), null);
   const afterAbort = calls;
-  // Next (non-aborted) request re-runs the race — the aborted null was NOT cached.
   assertEquals(await resolveIpnsToCid(peerId), CID);
-  assert(calls > afterAbort); // new fetches ran → cache was not poisoned
+  assert(calls > afterAbort);
 });
-
-// --- caching + single-flight ------------------------------------------------
 
 Deno.test("resolveIpnsToCid: a second call within TTL is served from cache (no new fetch)", async () => {
   using _s = setup();
@@ -268,11 +250,9 @@ Deno.test("resolveIpnsToCid: a second call within TTL is served from cache (no n
 
   assertEquals(await resolveIpnsToCid(peerId), CID);
   const firstCalls = calls;
-  // Within TTL: served from L1, no new gateway probes.
   assertEquals(await resolveIpnsToCid(peerId), CID);
   assertEquals(calls, firstCalls);
 
-  // Force L1 expiry (KV is off in tests) and confirm a fresh resolution runs.
   cacheSet(CACHE_KEYS.IPNS_CID + peerId, CID, -1);
   assertEquals(await resolveIpnsToCid(peerId), CID);
   assert(calls > firstCalls);
@@ -293,13 +273,10 @@ Deno.test("resolveIpnsToCid: a cached mapping is not served past its 5-minute fr
     assertEquals(await resolveIpnsToCid(peerId), CID);
     const firstCalls = calls;
 
-    // Still inside the 5-minute fresh window: served from cache, no probes.
     clock += TTL.CID_RESOLUTION - 1;
     assertEquals(await resolveIpnsToCid(peerId), CID);
     assertEquals(calls, firstCalls);
 
-    // Past the fresh window: no stale serving — the next request resolves
-    // fresh and must not receive the previous mapping.
     clock += 2;
     assertEquals(await resolveIpnsToCid(peerId), CID_NEXT);
     assert(calls > firstCalls);
@@ -319,7 +296,6 @@ Deno.test("resolveIpnsToCid: a failed race is cached so a burst doesn't amplify"
 
   assertEquals(await resolveIpnsToCid(peerId), null);
   const firstCalls = calls;
-  // Negative result cached → no second round of probes within the TTL.
   assertEquals(await resolveIpnsToCid(peerId), null);
   assertEquals(calls, firstCalls);
 });
@@ -344,23 +320,17 @@ Deno.test("resolveIpnsToCid: a failed race is served stale in its SWR window, th
     assertEquals(await resolveIpnsToCid(peerId), null);
     const firstCalls = calls;
 
-    // Inside the fresh TTL: served from cache, no probes.
     clock += TTL.CID_RESOLUTION_ERROR - 1;
     assertEquals(await resolveIpnsToCid(peerId), null);
     assertEquals(calls, firstCalls);
 
-    // Past the fresh TTL, inside the stale window (fresh TTL ×
-    // SWR_STALE_FACTOR): the stale null is served without a blocking
-    // resolution, even while probes are held.
     clock += TTL.CID_RESOLUTION_ERROR * SWR_STALE_FACTOR / 2;
     holdProbes = true;
     assertEquals(await resolveIpnsToCid(peerId), null);
-    // Release the background refresh's probes and let it settle.
     holdProbes = false;
     for (const resolve of held.splice(0)) resolve(gatewayResponse(null));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    // Past the stale window: a fresh resolution runs.
     clock += TTL.CID_RESOLUTION_ERROR * SWR_STALE_FACTOR + 1;
     const beforeFresh = calls;
     assertEquals(await resolveIpnsToCid(peerId), null);
@@ -380,25 +350,23 @@ Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolu
     // Delay so both calls are guaranteed to be in-flight together.
     return new Promise<Response>((resolve) =>
       setTimeout(() => {
-        const answered = !url.startsWith(`${OWN_NODE_GATEWAY}/`) &&
+        const isFallbackGatewayProbe = !url.startsWith(`${OWN_NODE_GATEWAY}/`) &&
           !url.includes("delegated-ipfs.dev");
-        resolve(answered ? gatewayResponse(CID) : gatewayResponse(null));
+        resolve(
+          isFallbackGatewayProbe ? gatewayResponse(CID) : gatewayResponse(null),
+        );
       }, 10)
     );
   });
 
-  const [a, b] = await Promise.all([
+  const [firstCid, secondCid] = await Promise.all([
     resolveIpnsToCid(peerId),
     resolveIpnsToCid(peerId),
   ]);
 
-  assertEquals([a, b], [CID, CID]);
-  // Single-flight coalesced the two concurrent calls into one resolution chain:
-  // own node probe + routing V1 + one remaining gateway, not two fan-outs.
+  assertEquals([firstCid, secondCid], [CID, CID]);
   assertEquals(calls, IPFS_GATEWAY_FALLBACKS.length + 1);
 });
-
-// --- integration with proxyContent ------------------------------------------
 
 Deno.test("proxyContent(ipns): a resolved CID is fetched via the IPFS path", async () => {
   using _s = setup();
@@ -409,10 +377,8 @@ Deno.test("proxyContent(ipns): a resolved CID is fetched via the IPFS path", asy
     (input: URL | Request | string) => {
       const url = urlOf(input);
       if (url.includes("/ipns/")) {
-        // Resolver probe — return the resolved CID via x-ipfs-roots.
         return Promise.resolve(gatewayResponse(CID));
       }
-      // Content fetch lands on the cacheable IPFS path with the resolved CID.
       gatewayUrl = url;
       return Promise.resolve(new Response("<h1>ok</h1>", { status: 200 }));
     },
@@ -437,8 +403,6 @@ Deno.test("proxyContent(ipns): falls back to the IPNS path when the race yields 
     (input: URL | Request | string) => {
       const url = urlOf(input);
       gatewayUrl = url;
-      // Every gateway returns 200 with no roots: the race recovers no CID, so
-      // proxyContent serves the original IPNS path verbatim.
       return Promise.resolve(new Response("<h1>ok</h1>", { status: 200 }));
     },
   );

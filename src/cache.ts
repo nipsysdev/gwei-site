@@ -3,8 +3,6 @@ import type { CacheEntry } from "./types.ts";
 
 const store = new Map<string, CacheEntry>();
 
-// Freshness clock. Production always reads the wall clock; tests inject a fake
-// clock through _setClockForTests to age entries without sleeping.
 let clockNow: () => number = () => Date.now();
 
 // In-flight promises per key — concurrent callers for the same key share one fetch.
@@ -29,7 +27,7 @@ export function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
       triggerBackgroundRefresh(key, fn);
       return Promise.resolve(l1.value as T);
     }
-    store.delete(key); // past the stale window
+    store.delete(key);
   }
   return resolveShared<T>(key, fn);
 }
@@ -45,7 +43,7 @@ export function cacheGet<T>(key: string): T | undefined {
   const now = clockNow();
   if (isFresh(entry, now)) return entry.value as T;
   if (isStale(entry, now)) return undefined; // stale — defer to dedupe (SWR)
-  store.delete(key); // past the stale window
+  store.delete(key);
   return undefined;
 }
 
@@ -53,10 +51,6 @@ export function cacheGet<T>(key: string): T | undefined {
  * Store a value with a TTL (ms). Writes to L1 synchronously and to L2 via
  * write-behind (fire-and-forget, non-fatal). Stays `void` so callers are
  * unaffected — true write-through would require making this async.
- *
- * The SWR stale window is `ttlMs × staleFactor` (default SWR_STALE_FACTOR).
- * Passing SWR_NO_STALE_FACTOR disables stale serving for keys whose values must
- * never be served past their fresh TTL.
  */
 export function cacheSet<T>(
   key: string,
