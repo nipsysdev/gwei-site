@@ -9,15 +9,11 @@ import {
   TTL,
 } from "../constants.ts";
 import { proxyContent, resolveIpnsToCid } from "../proxy.ts";
+import { urlOf } from "./test_support.ts";
 
 // A realistic base32-multibase CIDv1 (DAG-PB) used across the happy-path tests.
 const CID = "bafybeifw2wfz2np6x5q456g3gp3zhxy4pnpklqawjonaxjbwyoaxsc34jm";
 const CID_NEXT = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
-
-/** Resolve a fetch input (string | URL | Request) to its URL string. */
-function urlOf(input: URL | Request | string): string {
-  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-}
 
 /**
  * Build a public-gateway probe response. When `cid` is non-null it is carried in

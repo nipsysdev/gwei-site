@@ -1,15 +1,14 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { setConfig } from "../config.ts";
-import { CONTENT_BROWSER_CACHE_CONTROL, CONTENT_EDGE_CACHE_CONTROL } from "../constants.ts";
+import {
+  CONTENT_BROWSER_CACHE_CONTROL,
+  CONTENT_EDGE_CACHE_CONTROL,
+  OWN_NODE_GATEWAY,
+} from "../constants.ts";
 import { proxyContent } from "../proxy.ts";
+import { urlOf } from "./test_support.ts";
 
-/** Resolve a fetch input (string | URL | Request) to its URL string. */
-function urlOf(input: URL | Request | string): string {
-  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-}
-
-/** Point the config at a dedicated gateway; restores the empty config on exit. */
 function withDedicatedGateway(hostname: string): Disposable {
   setConfig({
     rpcKey: "",
@@ -111,7 +110,7 @@ Deno.test("proxyContent: falls back to the owner's node when the dedicated gatew
   const res = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
   assertEquals(res?.status, 200);
   assertEquals(await res?.text(), "ok");
-  assertEquals(hosts, ["dedicated.example.com", "ipfs.xav.dev"]);
+  assertEquals(hosts, ["dedicated.example.com", new URL(OWN_NODE_GATEWAY).hostname]);
 });
 
 Deno.test("proxyContent: does not pass through hop-by-hop content-encoding", async () => {
