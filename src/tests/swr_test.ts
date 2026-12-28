@@ -8,7 +8,7 @@
 // `_setKvForTests(null)` so no cross-isolate KV interferes.
 
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { CACHE_KEYS, SWR_STALE_FACTOR, TTL } from "../constants.ts";
+import { CACHE_KEYS, SWR_NO_STALE_FACTOR, SWR_STALE_FACTOR, TTL } from "../constants.ts";
 import { _inflightSizeForTests, _setKvForTests, cacheClear, cacheSet, dedupe } from "../cache.ts";
 import type { CacheEntry } from "../types.ts";
 
@@ -221,6 +221,25 @@ Deno.test("SWR: fresh TTLs are unchanged (SWR only extends stale window)", () =>
   assertEquals(TTL.CONTENTHASH_RESOLUTION, 300_000); // 300s — untouched
   assertEquals(SWR_STALE_FACTOR, 2.0); // stale window multiplier
   // SWR adds a stale window AFTER the fresh TTL; it does not change fresh TTLs.
+});
+
+Deno.test("SWR: a zero stale factor never serves stale (blocking resolution past fresh TTL)", async () => {
+  setupL1();
+  try {
+    cacheSet("swr:no-stale", "old", FRESH_MS, SWR_NO_STALE_FACTOR);
+    await sleep(55); // past the fresh TTL — there is no stale window at all
+
+    let fnCalls = 0;
+    const result = await dedupe("swr:no-stale", () => {
+      fnCalls++;
+      return Promise.resolve("fresh");
+    });
+
+    assertEquals(result, "fresh"); // blocking resolution, NOT stale "old"
+    assertEquals(fnCalls, 1);
+  } finally {
+    _setKvForTests(undefined);
+  }
 });
 
 // --- KV-gated tests (require --unstable-kv) ---

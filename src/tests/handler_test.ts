@@ -173,14 +173,13 @@ Deno.test("proxied responses carry browser + edge cache directives", async () =>
 
   const res = await handle(new Request("http://xav.gwei.site/"));
 
-  // Browser: short max-age (update freshness) + long SWR (instant reuse).
+  // Every proxied response revalidates: the name's target can change, so
+  // neither tier serves content stale.
   const browserCache = res.headers.get("cache-control") ?? "";
   assertStringIncludes(browserCache, "max-age=60");
-  assertStringIncludes(browserCache, "stale-while-revalidate=86400");
-  // Edge (Deno Deploy CDN): conservative fresh + SWR window.
+  assertStringIncludes(browserCache, "must-revalidate");
   const cdnCache = res.headers.get("deno-cdn-cache-control") ?? "";
-  assertStringIncludes(cdnCache, "s-maxage=300");
-  assertStringIncludes(cdnCache, "stale-while-revalidate");
+  assertStringIncludes(cdnCache, "s-maxage=60");
 });
 
 Deno.test("resolution cache: a second request for the same name skips RPC", async () => {
@@ -242,6 +241,10 @@ Deno.test("IPNS contenthash: resolves and proxies", async () => {
   assertEquals(res.status, 200);
   assertStringIncludes(await res.text(), "Hello from IPNS");
   assertEquals(res.headers.get("x-ipns-name"), IPNS_REF);
+  // Mutable-name content revalidates quickly with no stale-while-revalidate.
+  const browserCache = res.headers.get("cache-control") ?? "";
+  assertStringIncludes(browserCache, "must-revalidate");
+  assertEquals(browserCache.includes("stale-while-revalidate"), false);
 });
 
 Deno.test("RPC failure: returns 502 with no-store", async () => {

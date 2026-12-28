@@ -1,13 +1,13 @@
 import { getConfig } from "./config.ts";
 import {
   CACHE_KEYS,
-  CONTENT_BROWSER_MAX_AGE,
-  CONTENT_BROWSER_STALE,
-  CONTENT_EDGE_MAX_AGE,
-  CONTENT_EDGE_STALE,
+  CONTENT_BROWSER_CACHE_CONTROL,
+  CONTENT_EDGE_CACHE_CONTROL,
   IPFS_GATEWAY_FALLBACKS,
+  OWN_NODE_GATEWAY,
   ROUTING_V1_ENDPOINT,
   SWARM_GATEWAYS,
+  SWR_NO_STALE_FACTOR,
   TIMEOUTS,
   TTL,
 } from "./constants.ts";
@@ -32,7 +32,16 @@ export async function proxyContent(
     if (cid) {
       console.info(`[proxy] ${name}: IPNS ${ref} resolved to CID ${cid}`);
       const gws = contentGateways();
-      return fetchViaGateways(gws, "/ipfs/", "x-ipfs-cid", cid, name, pathname, search, accept);
+      return fetchViaGateways(
+        gws,
+        "/ipfs/",
+        "x-ipfs-cid",
+        cid,
+        name,
+        pathname,
+        search,
+        accept,
+      );
     }
     return fetchViaGateways(
       contentGateways(),
@@ -112,14 +121,8 @@ async function fetchViaGateways(
       headers.delete("transfer-encoding");
       headers.delete("connection");
       headers.delete("content-disposition");
-      headers.set(
-        "cache-control",
-        `public, max-age=${CONTENT_BROWSER_MAX_AGE}, stale-while-revalidate=${CONTENT_BROWSER_STALE}`,
-      );
-      headers.set(
-        "deno-cdn-cache-control",
-        `public, s-maxage=${CONTENT_EDGE_MAX_AGE}, stale-while-revalidate=${CONTENT_EDGE_STALE}`,
-      );
+      headers.set("cache-control", CONTENT_BROWSER_CACHE_CONTROL);
+      headers.set("deno-cdn-cache-control", CONTENT_EDGE_CACHE_CONTROL);
       // Header values are ByteStrings. Percent-encoding preserves UTF-8 names while leaving
       // ordinary ASCII names unchanged.
       headers.set("x-gwei-name", encodeURIComponent(name));
@@ -150,18 +153,31 @@ export function resolveIpnsToCid(
   return dedupe(key, async () => {
     const cid = await resolveIpns(peerId, signal);
     if (signal?.aborted) return cid;
-    cacheSet(key, cid, cid ? TTL.CID_RESOLUTION : TTL.CID_RESOLUTION_ERROR);
+    // Only a resolved CID must never be served past its fresh TTL, so its
+    // stale window collapses to zero; a null result may go stale — it merely
+    // keeps the /ipns/ fallback serving while a background refresh re-probes.
+    if (cid) {
+      cacheSet(key, cid, TTL.CID_RESOLUTION, SWR_NO_STALE_FACTOR);
+    } else {
+      cacheSet(key, cid, TTL.CID_RESOLUTION_ERROR);
+    }
     return cid;
   });
 }
 
 async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string | null> {
-  const cid = await resolveViaRoutingV1(peerId);
-  if (cid) {
-    console.info(`[ipns] ${peerId} resolved to ${cid} via routing V1`);
-    return cid;
-  }
-  return resolveViaGatewayRace(peerId, signal);
+  // The owner's node re-publishes immediately, while the routing V1 endpoint's
+  // CDN serves records for up to two days past their freshness, so the node is
+  // asked first; a hung node falls through within IPNS_OWN_NODE.
+  const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
+  if (cid) return cid;
+  const routed = await resolveViaRoutingV1(peerId);
+  if (routed) return routed;
+  return resolveViaGatewayRace(
+    peerId,
+    IPFS_GATEWAY_FALLBACKS.filter((gateway) => gateway !== OWN_NODE_GATEWAY),
+    signal,
+  );
 }
 
 async function resolveViaRoutingV1(peerId: string): Promise<string | null> {
@@ -231,20 +247,49 @@ function extractCid(r: Response): string | null {
   return null;
 }
 
+/** HEAD probe for the CID behind an IPNS name; null on any failure. */
+async function resolveViaGatewayHead(
+  gateway: string,
+  peerId: string,
+  timeoutMs: number,
+  callerSignal?: AbortSignal,
+): Promise<string | null> {
+  try {
+    const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
+    if (callerSignal) signals.push(callerSignal);
+    const r = await fetch(`${gateway}/ipns/${peerId}/`, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: AbortSignal.any(signals),
+    });
+    if (r.ok) {
+      const cid = extractCid(r);
+      if (cid) {
+        console.info(`[ipns] ${peerId} resolved to ${cid} via ${new URL(gateway).hostname}`);
+      }
+      return cid;
+    }
+  } catch {
+    // timeout, abort, or network error
+  }
+  return null;
+}
+
 /**
- * Fallback: race HEAD requests across the public IPFS gateways; the first to
- * expose `x-ipfs-roots` wins and the rest are aborted.
+ * Fallback: race HEAD requests across the gateways; the first to expose a CID
+ * wins and the rest are aborted.
  */
 function resolveViaGatewayRace(
   peerId: string,
+  gateways: readonly string[],
   callerSignal?: AbortSignal,
 ): Promise<string | null> {
-  if (IPFS_GATEWAY_FALLBACKS.length === 0) return Promise.resolve(null);
-  const controllers = IPFS_GATEWAY_FALLBACKS.map(() => new AbortController());
+  if (gateways.length === 0) return Promise.resolve(null);
+  const controllers = gateways.map(() => new AbortController());
 
   return new Promise<string | null>((resolve) => {
     let settled = false;
-    let pending = IPFS_GATEWAY_FALLBACKS.length;
+    let pending = gateways.length;
 
     const finish = (cid: string | null) => {
       if (settled) return;
@@ -253,30 +298,18 @@ function resolveViaGatewayRace(
       resolve(cid);
     };
 
-    IPFS_GATEWAY_FALLBACKS.forEach(async (gw, i) => {
-      try {
-        const sigs: AbortSignal[] = [
-          controllers[i].signal,
-          AbortSignal.timeout(TIMEOUTS.IPNS_RESOLVE),
-        ];
-        if (callerSignal) sigs.push(callerSignal);
-        const r = await fetch(`${gw}/ipns/${peerId}/`, {
-          method: "HEAD",
-          redirect: "follow",
-          signal: AbortSignal.any(sigs),
-        });
-        if (r.ok) {
-          const cid = extractCid(r);
-          if (cid) {
-            console.info(
-              `[ipns] ${peerId} resolved to ${cid} via ${new URL(gw).hostname}`,
-            );
-            finish(cid);
-            return;
-          }
-        }
-      } catch {
-        // abort, timeout, or network error
+    gateways.forEach(async (gateway, i) => {
+      const signals: AbortSignal[] = [controllers[i].signal];
+      if (callerSignal) signals.push(callerSignal);
+      const cid = await resolveViaGatewayHead(
+        gateway,
+        peerId,
+        TIMEOUTS.IPNS_RESOLVE,
+        AbortSignal.any(signals),
+      );
+      if (cid) {
+        finish(cid);
+        return;
       }
       if (--pending === 0) finish(null);
     });

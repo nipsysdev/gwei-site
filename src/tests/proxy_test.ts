@@ -3,6 +3,7 @@
 
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
+import { CONTENT_BROWSER_CACHE_CONTROL, CONTENT_EDGE_CACHE_CONTROL } from "../constants.ts";
 import { proxyContent } from "../proxy.ts";
 
 Deno.test("proxyContent: returns the first successful gateway response", async () => {
@@ -138,4 +139,23 @@ Deno.test("proxyContent: strips Content-Disposition so websites render inline", 
   const res = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
   assertEquals(res?.status, 200);
   assertEquals(res?.headers.get("content-disposition"), null);
+});
+
+Deno.test("proxyContent: every proxied response carries the same revalidating cache policy", async () => {
+  // Every response is served under a name whose target can change, so the
+  // policy is identical for all three kinds — revalidate, never serve stale.
+  using _ = stub(
+    globalThis,
+    "fetch",
+    () => Promise.resolve(new Response("<h1>ok</h1>", { status: 200 })),
+  );
+  const ipns = await proxyContent("ipns", "k51qziOnePolicy", "xav.gwei", "/", "", "*/*");
+  assertEquals(ipns?.headers.get("cache-control"), "public, max-age=60, must-revalidate");
+  assertEquals(ipns?.headers.get("deno-cdn-cache-control"), "public, s-maxage=60");
+  const ipfs = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
+  assertEquals(ipfs?.headers.get("cache-control"), CONTENT_BROWSER_CACHE_CONTROL);
+  assertEquals(ipfs?.headers.get("deno-cdn-cache-control"), CONTENT_EDGE_CACHE_CONTROL);
+  const swarm = await proxyContent("swarm", "b".repeat(64), "xav.gwei", "/", "", "*/*");
+  assertEquals(swarm?.headers.get("cache-control"), CONTENT_BROWSER_CACHE_CONTROL);
+  assertEquals(swarm?.headers.get("deno-cdn-cache-control"), CONTENT_EDGE_CACHE_CONTROL);
 });
