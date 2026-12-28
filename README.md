@@ -16,7 +16,8 @@ The gateway is built on [4EVERLAND](https://4everland.org) for two services:
 - **RPC** — Ethereum JSON-RPC for on-chain name resolution. A free key is primary; a paid key
   absorbs rate-limit overflow. Public RPCs are last-resort fallback.
 - **Dedicated gateway** — an IPFS content gateway with no rate limits, used as the primary source
-  for proxied content. The owner's node is the only fallback.
+  for proxied content. The owner's node is the only fallback. Production runs without one, so the
+  owner's node is the only content source.
 
 Both are optional; Configuration below describes the behavior without them.
 
@@ -40,7 +41,7 @@ curl -H "Host: xav.gwei.site" http://localhost:8000/
 xav.gwei.site/en/whoami
   │
   ├─ Resolve on-chain: eth_call → contenthash → IPFS / IPNS / Swarm ref
-  ├─ For IPNS: resolve to current CID via own node → routing V1 → gateway race
+  ├─ For IPNS: resolve to current CID via own node → routing V1
   ├─ Proxy content: dedicated gateway (if configured) → the owner's node (first success wins)
   └─ Stream + security headers + revalidating browser/edge cache directives
 ```
@@ -101,8 +102,7 @@ Three layers, each independently tunable in `src/constants.ts`:
   protection and stale-while-revalidate. Cross-isolate persistence via Deno KV.
 - **IPNS → CID** — 5 min positive / 1 min negative, with no stale window: after 5 minutes the next
   request resolves fresh instead of serving the previous mapping. Resolved via the owner's node
-  first (bounded by a 5 s probe), then the IPFS Routing V1 API, with a HEAD-based gateway race over
-  the remaining gateways as last fallback.
+  first (bounded by a 5 s probe), then the IPFS Routing V1 API.
 - **Content** (HTTP responses) — every proxied response is served under a name whose target can
   change (an on-chain update, an IPNS publish, or a Swarm publish), so browser and edge revalidate
   instead of serving stale: browser 60 s + must-revalidate, edge 60 s.
