@@ -32,10 +32,8 @@ export const OWN_NODE_GATEWAY = "https://ipfs.xav.dev";
 
 // IPFS gateway fallback chain, tried in order after the configured dedicated
 // gateway. 4EVERLAND's gateway is not in the chain — it refuses HTML.
-export const IPFS_GATEWAY_FALLBACKS = [
-  OWN_NODE_GATEWAY,
-  "https://charming-brown-primate.myfilebase.com",
-];
+// No public or dedicated gateway currently serves the site's HTML.
+export const IPFS_GATEWAY_FALLBACKS = [OWN_NODE_GATEWAY];
 
 // IPFS Routing V1 endpoint (delegated routing for IPNS resolution)
 export const ROUTING_V1_ENDPOINT = "https://delegated-ipfs.dev/routing/v1/ipns";

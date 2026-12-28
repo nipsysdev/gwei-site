@@ -16,7 +16,7 @@ The gateway is built on [4EVERLAND](https://4everland.org) for two services:
 - **RPC** — Ethereum JSON-RPC for on-chain name resolution. A free key is primary; a paid key
   absorbs rate-limit overflow. Public RPCs are last-resort fallback.
 - **Dedicated gateway** — an IPFS content gateway with no rate limits, used as the primary source
-  for proxied content. The owner's node and a dedicated Filebase gateway serve as fallback.
+  for proxied content. The owner's node is the only fallback.
 
 Both are optional; Configuration below describes the behavior without them.
 
@@ -41,7 +41,7 @@ xav.gwei.site/en/whoami
   │
   ├─ Resolve on-chain: eth_call → contenthash → IPFS / IPNS / Swarm ref
   ├─ For IPNS: resolve to current CID via own node → routing V1 → gateway race
-  ├─ Proxy content: dedicated gateway → fallback gateways (first success wins)
+  ├─ Proxy content: dedicated gateway (if configured) → the owner's node (first success wins)
   └─ Stream + security headers + revalidating browser/edge cache directives
 ```
 
@@ -51,7 +51,7 @@ Three storage backends are supported — IPFS (CIDv1), IPNS (libp2p-key), and Sw
 
 Optional environment variables for 4EVERLAND infrastructure (plus `CUSTOM_DOMAINS`, documented
 below). Without the RPC keys, resolution falls back to public RPCs; without the dedicated gateway,
-content is served from the owner's node and the Filebase fallback gateway.
+content is served from the owner's node alone.
 
 | Variable            | Purpose                                                          |
 | ------------------- | ---------------------------------------------------------------- |

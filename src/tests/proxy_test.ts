@@ -1,7 +1,28 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
+import { setConfig } from "../config.ts";
 import { CONTENT_BROWSER_CACHE_CONTROL, CONTENT_EDGE_CACHE_CONTROL } from "../constants.ts";
 import { proxyContent } from "../proxy.ts";
+
+/** Resolve a fetch input (string | URL | Request) to its URL string. */
+function urlOf(input: URL | Request | string): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+/** Point the config at a dedicated gateway; restores the empty config on exit. */
+function withDedicatedGateway(hostname: string): Disposable {
+  setConfig({
+    rpcKey: "",
+    rpcKeyFallback: "",
+    dedicatedGateway: hostname,
+    customDomains: new Map(),
+  });
+  return {
+    [Symbol.dispose]() {
+      setConfig({ rpcKey: "", rpcKeyFallback: "", dedicatedGateway: "", customDomains: new Map() });
+    },
+  };
+}
 
 Deno.test("proxyContent: returns the first successful gateway response", async () => {
   using _ = stub(
@@ -75,21 +96,22 @@ Deno.test("proxyContent: only hits the first gateway when it succeeds", async ()
   assertEquals(calls, 1);
 });
 
-Deno.test("proxyContent: falls back to the next gateway when earlier ones fail", async () => {
-  let calls = 0;
-  using _ = stub(
-    globalThis,
-    "fetch",
-    () => {
-      calls++;
-      return Promise.resolve(
-        calls < 2 ? new Response("err", { status: 502 }) : new Response("ok", { status: 200 }),
-      );
-    },
-  );
+Deno.test("proxyContent: falls back to the owner's node when the dedicated gateway fails", async () => {
+  using _c = withDedicatedGateway("dedicated.example.com");
+  const hosts: string[] = [];
+  using _ = stub(globalThis, "fetch", (input: URL | Request | string) => {
+    const hostname = new URL(urlOf(input)).hostname;
+    hosts.push(hostname);
+    return Promise.resolve(
+      hostname === "dedicated.example.com"
+        ? new Response("err", { status: 502 })
+        : new Response("ok", { status: 200 }),
+    );
+  });
   const res = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
   assertEquals(res?.status, 200);
   assertEquals(await res?.text(), "ok");
+  assertEquals(hosts, ["dedicated.example.com", "ipfs.xav.dev"]);
 });
 
 Deno.test("proxyContent: does not pass through hop-by-hop content-encoding", async () => {
