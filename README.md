@@ -4,7 +4,7 @@ An edge gateway that serves websites from on-chain contenthashes. Given `<name>.
 resolves the name on Ethereum and proxies its IPFS, IPNS, or Swarm content from dedicated and public
 gateways.
 
-Built for [Deno Deploy](https://deno.com/deploy). Zero runtime dependencies. Strict TypeScript. 115
+Built for [Deno Deploy](https://deno.com/deploy). Zero runtime dependencies. Strict TypeScript. 124
 tests.
 
 A Deno Deploy rewrite of the [gwei.domains](https://gwei.domains) gateway (originally a Cloudflare
@@ -42,7 +42,7 @@ curl -H "Host: xav.gwei.site" http://localhost:8000/
 xav.gwei.site/en/whoami
   │
   ├─ Resolve on-chain: eth_call → contenthash → IPFS / IPNS / Swarm ref
-  ├─ For IPNS: resolve to current CID via routing V1 (gateway race fallback)
+  ├─ For IPNS: resolve to current CID via own node → routing V1 → gateway race
   ├─ Proxy content: dedicated gateway → public gateways (first 2xx wins)
   └─ Stream + security headers + browser/edge cache directives
 ```
@@ -100,9 +100,14 @@ Three layers, each independently tunable in `src/constants.ts`:
 
 - **Resolution** (name → contenthash) — 5 min positive / 1 min negative, with single-flight stampede
   protection and stale-while-revalidate. Cross-isolate persistence via Deno KV.
-- **IPNS → CID** — 30 min positive / 1 min negative. Resolved via the IPFS Routing V1 API, with a
-  HEAD-based gateway race as fallback.
-- **Content** (HTTP responses) — browser: 60 s freshness + 1-day SWR; Deno Deploy edge: 300 s + SWR.
+- **IPNS → CID** — 5 min positive / 1 min negative, with no stale window: after 5 minutes the next
+  request resolves fresh instead of serving the previous mapping. Resolved via the owner's node
+  first (bounded by a 5 s probe), then the IPFS Routing V1 API, with a HEAD-based gateway race over
+  the remaining gateways as last fallback.
+- **Content** (HTTP responses) — content reached through a mutable name (IPNS, Swarm, or a custom
+  domain mapped to a name): browser 60 s + must-revalidate, edge 60 s, no stale-while-revalidate.
+  Content addressed by a direct CID path (immutable): browser 60 s freshness + 1-day SWR; Deno
+  Deploy edge: 300 s + 1-day SWR.
 
 ## Deployment
 
