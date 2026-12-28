@@ -1,6 +1,3 @@
-// Unit tests for the content proxy: sequential failover, 304 acceptance, and the
-// all-fail → null path.
-
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { CONTENT_BROWSER_CACHE_CONTROL, CONTENT_EDGE_CACHE_CONTROL } from "../constants.ts";
@@ -96,10 +93,6 @@ Deno.test("proxyContent: falls back to the next gateway when earlier ones fail",
 });
 
 Deno.test("proxyContent: does not pass through hop-by-hop content-encoding", async () => {
-  // If an upstream gateway sends `content-encoding: gzip` and Deno's fetch has
-  // already decompressed the body, forwarding the header would make the client
-  // attempt double-decompression. Assert the proxied response carries no
-  // content-encoding / content-length from the upstream.
   using _ = stub(
     globalThis,
     "fetch",
@@ -142,8 +135,6 @@ Deno.test("proxyContent: strips Content-Disposition so websites render inline", 
 });
 
 Deno.test("proxyContent: every proxied response carries the same revalidating cache policy", async () => {
-  // Every response is served under a name whose target can change, so the
-  // policy is identical for all three kinds — revalidate, never serve stale.
   using _ = stub(
     globalThis,
     "fetch",

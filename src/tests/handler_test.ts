@@ -1,9 +1,3 @@
-// Integration tests for the request handler.
-//
-// These test the full request flow (host parsing → resolution → proxy → response)
-// with stubbed `fetch` to simulate RPC and IPFS/IPNS/Swarm gateway responses.
-// IPFS/IPNS contenthashes use real published vectors.
-
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { escapeHtml, handle, harden } from "../handler.ts";
@@ -173,8 +167,6 @@ Deno.test("proxied responses carry browser + edge cache directives", async () =>
 
   const res = await handle(new Request("http://xav.gwei.site/"));
 
-  // Every proxied response revalidates: the name's target can change, so
-  // neither tier serves content stale.
   const browserCache = res.headers.get("cache-control") ?? "";
   assertStringIncludes(browserCache, "max-age=60");
   assertStringIncludes(browserCache, "must-revalidate");
@@ -190,7 +182,6 @@ Deno.test("resolution cache: a second request for the same name skips RPC", asyn
   await handle(new Request("http://xav.gwei.site/"));
   assertEquals(state.rpcCalls, 2);
 
-  // Different path, same name → served from L1, no new RPC calls.
   await handle(new Request("http://xav.gwei.site/about"));
   assertEquals(state.rpcCalls, 2);
 });
@@ -241,7 +232,6 @@ Deno.test("IPNS contenthash: resolves and proxies", async () => {
   assertEquals(res.status, 200);
   assertStringIncludes(await res.text(), "Hello from IPNS");
   assertEquals(res.headers.get("x-ipns-name"), IPNS_REF);
-  // Mutable-name content revalidates quickly with no stale-while-revalidate.
   const browserCache = res.headers.get("cache-control") ?? "";
   assertStringIncludes(browserCache, "must-revalidate");
   assertEquals(browserCache.includes("stale-while-revalidate"), false);
@@ -282,8 +272,6 @@ Deno.test("non-gwei host: returns 404 without calling fetch", async () => {
   assertEquals(fetchCalled, false);
 });
 
-// --- custom-domain aliases -------------------------------------------------
-
 Deno.test("custom domain: resolves the mapped .gwei name and proxies content", async () => {
   resetState();
   setConfig(new ConfigBuilder().customDomains("xav.dev=xav.gwei").build());
@@ -294,7 +282,6 @@ Deno.test("custom domain: resolves the mapped .gwei name and proxies content", a
 
     assertEquals(res.status, 200);
     assertStringIncludes(await res.text(), "Hello from IPFS");
-    // The mapped name is reported, not the host.
     assertEquals(res.headers.get("x-gwei-name"), "xav.gwei");
   } finally {
     resetConfig();
@@ -310,7 +297,6 @@ Deno.test("custom domain: shares the resolution cache with the *.gwei.site host"
     // First hit resolves xav.gwei on-chain (computeId + contenthash).
     await handle(new Request("http://xav.gwei.site/"));
     assertEquals(state.rpcCalls, 2);
-    // Same name via the alias → served from cache, no new RPC.
     await handle(new Request("http://xav.dev/about"));
     assertEquals(state.rpcCalls, 2);
   } finally {
@@ -415,11 +401,8 @@ Deno.test("stampede protection: concurrent requests share one resolution", async
   ]);
 
   for (const r of results) assertEquals(r.status, 200);
-  // Only 2 RPC calls (1 computeId + 1 contenthash), not 10.
   assertEquals(state.rpcCalls, 2);
 });
-
-// --- harden / escapeHtml (moved from headers.ts) ----------------------------
 
 Deno.test("escapeHtml: neutralizes all HTML-special characters", () => {
   assertEquals(

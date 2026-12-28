@@ -153,9 +153,8 @@ export function resolveIpnsToCid(
   return dedupe(key, async () => {
     const cid = await resolveIpns(peerId, signal);
     if (signal?.aborted) return cid;
-    // Only a resolved CID must never be served past its fresh TTL, so its
-    // stale window collapses to zero; a null result may go stale — it merely
-    // keeps the /ipns/ fallback serving while a background refresh re-probes.
+    // A stale null is harmless: it keeps the /ipns/ fallback serving while a
+    // refresh re-probes.
     if (cid) {
       cacheSet(key, cid, TTL.CID_RESOLUTION, SWR_NO_STALE_FACTOR);
     } else {
@@ -166,9 +165,8 @@ export function resolveIpnsToCid(
 }
 
 async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string | null> {
-  // The owner's node re-publishes immediately, while the routing V1 endpoint's
-  // CDN serves records for up to two days past their freshness, so the node is
-  // asked first; a hung node falls through within IPNS_OWN_NODE.
+  // The routing V1 endpoint's CDN serves records for days past freshness, while
+  // the owner's node holds the new record first, so the node is asked first.
   const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
   if (cid) return cid;
   const routed = await resolveViaRoutingV1(peerId);
@@ -257,13 +255,13 @@ async function resolveViaGatewayHead(
   try {
     const signals: AbortSignal[] = [AbortSignal.timeout(timeoutMs)];
     if (callerSignal) signals.push(callerSignal);
-    const r = await fetch(`${gateway}/ipns/${peerId}/`, {
+    const response = await fetch(`${gateway}/ipns/${peerId}/`, {
       method: "HEAD",
       redirect: "follow",
       signal: AbortSignal.any(signals),
     });
-    if (r.ok) {
-      const cid = extractCid(r);
+    if (response.ok) {
+      const cid = extractCid(response);
       if (cid) {
         console.info(`[ipns] ${peerId} resolved to ${cid} via ${new URL(gateway).hostname}`);
       }

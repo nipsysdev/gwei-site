@@ -31,8 +31,7 @@ export const TTL = {
   CID_RESOLUTION_ERROR: 60_000, // no CID recovered (transient gateway blip)
 } as const;
 
-// The owner's own IPFS gateway. Probed first for IPNS resolution (it
-// re-publishes immediately) and the head of the public fallback chain.
+// The owner's own IPFS gateway.
 export const OWN_NODE_GATEWAY = "https://ipfs.xav.dev";
 
 // IPFS gateway fallback chain, tried in order after the configured dedicated

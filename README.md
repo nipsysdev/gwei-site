@@ -4,8 +4,7 @@ An edge gateway that serves websites from on-chain contenthashes. Given `<name>.
 resolves the name on Ethereum and proxies its IPFS, IPNS, or Swarm content from dedicated and public
 gateways.
 
-Built for [Deno Deploy](https://deno.com/deploy). Zero runtime dependencies. Strict TypeScript. 124
-tests.
+Built for [Deno Deploy](https://deno.com/deploy). Zero runtime dependencies. Strict TypeScript.
 
 A Deno Deploy rewrite of the [gwei.domains](https://gwei.domains) gateway (originally a Cloudflare
 Worker in the [gwei-names](https://github.com/lucadonnoh/gwei-names) monorepo).
@@ -17,8 +16,7 @@ The gateway is built on [4EVERLAND](https://4everland.org) for two services:
 - **RPC** — Ethereum JSON-RPC for on-chain name resolution. A free key is primary; a paid key
   absorbs rate-limit overflow. Public RPCs are last-resort fallback.
 - **Dedicated gateway** — an IPFS content gateway with no rate limits, used as the primary source
-  for proxied content. The owner's node, a dedicated Pinata gateway, and a dedicated Filebase
-  gateway serve as fallback.
+  for proxied content. The owner's node and a dedicated Filebase gateway serve as fallback.
 
 Both are optional — without configuration the gateway degrades gracefully to public endpoints.
 
