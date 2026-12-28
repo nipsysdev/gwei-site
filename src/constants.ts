@@ -19,6 +19,7 @@ export const TIMEOUTS = {
   RPC: 5_000, // per eth_call to an Ethereum RPC
   GATEWAY: 8_000, // per-gateway headers-phase fetch (cleared once headers arrive)
   IPNS_RESOLVE: 12_000, // per-gateway probe in the IPNS→CID race
+  IPNS_OWN_NODE: 5_000, // own-node probe in the IPNS→CID resolution, so a hung node falls through quickly
 } as const;
 
 // Internal caching TTLs (ms)
@@ -26,7 +27,7 @@ export const TTL = {
   CONTENTHASH_RESOLUTION: 300_000, // positive contenthash resolution
   CONTENTHASH_RESOLUTION_ERROR: 60_000, // negative contenthash resolution (none, unsupported codec)
   RPC_ERROR: 5_000, // transient RPC error
-  CID_RESOLUTION: 30 * 60_000, // positive IPNS→CID (30 min)
+  CID_RESOLUTION: 5 * 60_000, // positive IPNS→CID (5 min, served only within this fresh window)
   CID_RESOLUTION_ERROR: 60_000, // no CID recovered (transient gateway blip)
 } as const;
 
@@ -52,6 +53,9 @@ export const SWARM_GATEWAYS = [
 // 300s fresh TTL → 300s fresh + 300s stale (600s total before we have to wait
 // for a refresh before serving the value)
 export const SWR_STALE_FACTOR = 2.0;
+// Stale factor that disables stale serving: the stale window collapses to zero,
+// so a value is never served past its fresh TTL.
+export const SWR_NO_STALE_FACTOR = 0;
 
 // Browser freshness window (used in header as max-age)
 export const CONTENT_BROWSER_MAX_AGE = 60; // seconds
@@ -61,6 +65,22 @@ export const CONTENT_BROWSER_STALE = 86_400; // seconds (1 day)
 export const CONTENT_EDGE_MAX_AGE = 300; // seconds
 // Deno Deploy edge CDN SWR window
 export const CONTENT_EDGE_STALE = 86_400; // seconds (1 day)
+// Deno Deploy edge CDN freshness window for content served through a mutable name
+export const MUTABLE_CONTENT_EDGE_MAX_AGE = 60; // seconds
+
+// Cache-control policies, split by how the content was addressed. Content
+// reached through a mutable name (an IPNS name, a Swarm manifest, or a custom
+// domain mapped to a name) revalidates quickly so a publish shows up within a
+// minute; content addressed by a direct CID path is immutable and keeps the
+// long stale-while-revalidate policy.
+export const MUTABLE_CONTENT_BROWSER_CACHE_CONTROL =
+  `public, max-age=${CONTENT_BROWSER_MAX_AGE}, must-revalidate`;
+export const MUTABLE_CONTENT_EDGE_CACHE_CONTROL =
+  `public, s-maxage=${MUTABLE_CONTENT_EDGE_MAX_AGE}`;
+export const IMMUTABLE_CONTENT_BROWSER_CACHE_CONTROL =
+  `public, max-age=${CONTENT_BROWSER_MAX_AGE}, stale-while-revalidate=${CONTENT_BROWSER_STALE}`;
+export const IMMUTABLE_CONTENT_EDGE_CACHE_CONTROL =
+  `public, s-maxage=${CONTENT_EDGE_MAX_AGE}, stale-while-revalidate=${CONTENT_EDGE_STALE}`;
 
 // EVM Function selectors (4-byte hex, no 0x prefix) ---
 export const SEL_COMPUTEID = "fb021939"; // computeid(string): name → tokenId

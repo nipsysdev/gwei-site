@@ -3,6 +3,12 @@
 
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
+import {
+  IMMUTABLE_CONTENT_BROWSER_CACHE_CONTROL,
+  IMMUTABLE_CONTENT_EDGE_CACHE_CONTROL,
+  MUTABLE_CONTENT_BROWSER_CACHE_CONTROL,
+  MUTABLE_CONTENT_EDGE_CACHE_CONTROL,
+} from "../constants.ts";
 import { proxyContent } from "../proxy.ts";
 
 Deno.test("proxyContent: returns the first successful gateway response", async () => {
@@ -138,4 +144,41 @@ Deno.test("proxyContent: strips Content-Disposition so websites render inline", 
   const res = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
   assertEquals(res?.status, 200);
   assertEquals(res?.headers.get("content-disposition"), null);
+});
+
+Deno.test("proxyContent: direct-CID content keeps the long immutable cache policy", async () => {
+  using _ = stub(
+    globalThis,
+    "fetch",
+    () => Promise.resolve(new Response("<h1>ok</h1>", { status: 200 })),
+  );
+  const res = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
+  assertEquals(res?.headers.get("cache-control"), IMMUTABLE_CONTENT_BROWSER_CACHE_CONTROL);
+  assertEquals(res?.headers.get("deno-cdn-cache-control"), IMMUTABLE_CONTENT_EDGE_CACHE_CONTROL);
+});
+
+Deno.test("proxyContent: IPNS-name content revalidates with no stale-while-revalidate", async () => {
+  // The IPNS resolution probes find no CID, so the content is served from the
+  // /ipns/ path — still through a mutable name.
+  using _ = stub(
+    globalThis,
+    "fetch",
+    () => Promise.resolve(new Response("<h1>ok</h1>", { status: 200 })),
+  );
+  const res = await proxyContent("ipns", "k51qziPeer", "xav.gwei", "/", "", "*/*");
+  assertEquals(res?.headers.get("cache-control"), MUTABLE_CONTENT_BROWSER_CACHE_CONTROL);
+  assertEquals(res?.headers.get("deno-cdn-cache-control"), MUTABLE_CONTENT_EDGE_CACHE_CONTROL);
+  assertEquals(res?.headers.get("cache-control")?.includes("stale-while-revalidate"), false);
+  assertEquals(res?.headers.get("cache-control")?.includes("must-revalidate"), true);
+});
+
+Deno.test("proxyContent: Swarm content revalidates with no stale-while-revalidate", async () => {
+  using _ = stub(
+    globalThis,
+    "fetch",
+    () => Promise.resolve(new Response("<h1>ok</h1>", { status: 200 })),
+  );
+  const res = await proxyContent("swarm", "b".repeat(64), "xav.gwei", "/", "", "*/*");
+  assertEquals(res?.headers.get("cache-control"), MUTABLE_CONTENT_BROWSER_CACHE_CONTROL);
+  assertEquals(res?.headers.get("deno-cdn-cache-control"), MUTABLE_CONTENT_EDGE_CACHE_CONTROL);
 });

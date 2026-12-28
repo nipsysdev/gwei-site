@@ -3,6 +3,10 @@ import type { CacheEntry } from "./types.ts";
 
 const store = new Map<string, CacheEntry>();
 
+// Freshness clock. Production always reads the wall clock; tests inject a fake
+// clock through _setClockForTests to age entries without sleeping.
+let clockNow: () => number = () => Date.now();
+
 // In-flight promises per key — concurrent callers for the same key share one fetch.
 // Also reused by SWR background refreshes to single-flight stale-key revalidation.
 const inflight = new Map<string, Promise<unknown>>();
@@ -19,7 +23,7 @@ let kvHandle: Deno.Kv | null | undefined = undefined;
 export function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const l1 = store.get(key);
   if (l1) {
-    const now = Date.now();
+    const now = clockNow();
     if (isFresh(l1, now)) return Promise.resolve(l1.value as T);
     if (isStale(l1, now)) {
       triggerBackgroundRefresh(key, fn);
@@ -38,7 +42,7 @@ export function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
 export function cacheGet<T>(key: string): T | undefined {
   const entry = store.get(key);
   if (!entry) return undefined;
-  const now = Date.now();
+  const now = clockNow();
   if (isFresh(entry, now)) return entry.value as T;
   if (isStale(entry, now)) return undefined; // stale — defer to dedupe (SWR)
   store.delete(key); // past the stale window
@@ -49,11 +53,20 @@ export function cacheGet<T>(key: string): T | undefined {
  * Store a value with a TTL (ms). Writes to L1 synchronously and to L2 via
  * write-behind (fire-and-forget, non-fatal). Stays `void` so callers are
  * unaffected — true write-through would require making this async.
+ *
+ * The SWR stale window is `ttlMs × staleFactor` (default SWR_STALE_FACTOR).
+ * Passing SWR_NO_STALE_FACTOR disables stale serving for keys whose values must
+ * never be served past their fresh TTL.
  */
-export function cacheSet<T>(key: string, value: T, ttlMs: number): void {
-  const now = Date.now();
+export function cacheSet<T>(
+  key: string,
+  value: T,
+  ttlMs: number,
+  staleFactor: number = SWR_STALE_FACTOR,
+): void {
+  const now = clockNow();
   const expires = now + ttlMs;
-  const staleUntil = now + ttlMs * SWR_STALE_FACTOR;
+  const staleUntil = now + ttlMs * staleFactor;
   const entry: CacheEntry = { value, expires, staleUntil };
   store.set(key, entry);
   kvSetEntry(key, entry, ttlMs);
@@ -124,7 +137,7 @@ function resolveShared<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
   const promise = (async (): Promise<T> => {
     const l2 = await kvGetEntry(key);
-    if (l2 && Date.now() <= l2.expires) {
+    if (l2 && clockNow() <= l2.expires) {
       store.set(key, l2); // backfill L1 with the original wall-clock expiry
       return l2.value as T;
     }
@@ -198,6 +211,15 @@ function kvClearAll(): void {
       console.warn("cache: KV clear failed:", e instanceof Error ? e.message : String(e));
     }
   })();
+}
+
+/**
+ * TEST-ONLY: swap the clock used for fresh/stale window boundaries (`undefined`
+ * restores the wall clock). Lets tests age entries without sleeping.
+ * Not for production use.
+ */
+export function _setClockForTests(now: (() => number) | undefined): void {
+  clockNow = now ?? (() => Date.now());
 }
 
 /**

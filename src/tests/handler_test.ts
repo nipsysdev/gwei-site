@@ -242,6 +242,10 @@ Deno.test("IPNS contenthash: resolves and proxies", async () => {
   assertEquals(res.status, 200);
   assertStringIncludes(await res.text(), "Hello from IPNS");
   assertEquals(res.headers.get("x-ipns-name"), IPNS_REF);
+  // Mutable-name content revalidates quickly with no stale-while-revalidate.
+  const browserCache = res.headers.get("cache-control") ?? "";
+  assertStringIncludes(browserCache, "must-revalidate");
+  assertEquals(browserCache.includes("stale-while-revalidate"), false);
 });
 
 Deno.test("RPC failure: returns 502 with no-store", async () => {
