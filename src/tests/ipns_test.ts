@@ -12,7 +12,7 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { _setClockForTests, _setKvForTests, cacheClear, cacheSet } from "../cache.ts";
-import { CACHE_KEYS, IPFS_GATEWAY_FALLBACKS, TTL } from "../constants.ts";
+import { CACHE_KEYS, IPFS_GATEWAY_FALLBACKS, SWR_STALE_FACTOR, TTL } from "../constants.ts";
 import { proxyContent, resolveIpnsToCid } from "../proxy.ts";
 
 // A realistic base32-multibase CIDv1 (DAG-PB) used across the happy-path tests.
@@ -316,6 +316,52 @@ Deno.test("resolveIpnsToCid: a failed race is cached so a burst doesn't amplify"
   // Negative result cached → no second round of probes within the TTL.
   assertEquals(await resolveIpnsToCid(peerId), null);
   assertEquals(calls, firstCalls);
+});
+
+Deno.test("resolveIpnsToCid: a failed race is served stale in its SWR window, then re-resolved past it", async () => {
+  using _s = setup();
+  let clock = Date.now();
+  _setClockForTests(() => clock);
+  try {
+    const peerId = "k51qziStaleNull";
+    let calls = 0;
+    let holdProbes = false;
+    const held: ((response: Response) => void)[] = [];
+    using _f = stub(globalThis, "fetch", () => {
+      calls++;
+      if (!holdProbes) return Promise.resolve(gatewayResponse(null));
+      // Held probes never settle on their own, so a blocking fresh resolution
+      // would hang the awaited call — proving the stale entry was served.
+      return new Promise<Response>((resolve) => held.push(resolve));
+    });
+
+    assertEquals(await resolveIpnsToCid(peerId), null);
+    const firstCalls = calls;
+
+    // Inside the fresh TTL: served from cache, no probes.
+    clock += TTL.CID_RESOLUTION_ERROR - 1;
+    assertEquals(await resolveIpnsToCid(peerId), null);
+    assertEquals(calls, firstCalls);
+
+    // Past the fresh TTL, inside the stale window (fresh TTL ×
+    // SWR_STALE_FACTOR): the stale null is served without a blocking
+    // resolution, even while probes are held.
+    clock += TTL.CID_RESOLUTION_ERROR * SWR_STALE_FACTOR / 2;
+    holdProbes = true;
+    assertEquals(await resolveIpnsToCid(peerId), null);
+    // Release the background refresh's probes and let it settle.
+    holdProbes = false;
+    for (const resolve of held.splice(0)) resolve(gatewayResponse(null));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Past the stale window: a fresh resolution runs.
+    clock += TTL.CID_RESOLUTION_ERROR * SWR_STALE_FACTOR + 1;
+    const beforeFresh = calls;
+    assertEquals(await resolveIpnsToCid(peerId), null);
+    assert(calls > beforeFresh);
+  } finally {
+    _setClockForTests(undefined);
+  }
 });
 
 Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolution", async () => {

@@ -152,14 +152,14 @@ export function resolveIpnsToCid(
   return dedupe(key, async () => {
     const cid = await resolveIpns(peerId, signal);
     if (signal?.aborted) return cid;
-    // No stale serving: after the fresh TTL the next request resolves fresh
-    // instead of receiving the previous mapping.
-    cacheSet(
-      key,
-      cid,
-      cid ? TTL.CID_RESOLUTION : TTL.CID_RESOLUTION_ERROR,
-      SWR_NO_STALE_FACTOR,
-    );
+    // Only a resolved CID must never be served past its fresh TTL, so its
+    // stale window collapses to zero; a null result may go stale — it merely
+    // keeps the /ipns/ fallback serving while a background refresh re-probes.
+    if (cid) {
+      cacheSet(key, cid, TTL.CID_RESOLUTION, SWR_NO_STALE_FACTOR);
+    } else {
+      cacheSet(key, cid, TTL.CID_RESOLUTION_ERROR);
+    }
     return cid;
   });
 }
