@@ -27,7 +27,7 @@ export function dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
       triggerBackgroundRefresh(key, fn);
       return Promise.resolve(l1.value as T);
     }
-    store.delete(key); // past the stale window
+    store.delete(key);
   }
   return resolveShared<T>(key, fn);
 }
@@ -43,7 +43,7 @@ export function cacheGet<T>(key: string): T | undefined {
   const now = clockNow();
   if (isFresh(entry, now)) return entry.value as T;
   if (isStale(entry, now)) return undefined; // stale — defer to dedupe (SWR)
-  store.delete(key); // past the stale window
+  store.delete(key);
   return undefined;
 }
 

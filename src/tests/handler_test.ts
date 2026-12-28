@@ -142,7 +142,10 @@ Deno.test("proxied responses carry the security header set", async () => {
 
   const res = await handle(new Request("http://xav.gwei.site/"));
 
-  assertEquals(res.headers.get("x-content-type-options"), "nosniff");
+  assertEquals(
+    res.headers.get("x-content-type-options"),
+    SECURITY_HEADERS["x-content-type-options"],
+  );
   assertEquals(res.headers.get("access-control-allow-origin"), "*");
   assertEquals(
     res.headers.get("strict-transport-security"),

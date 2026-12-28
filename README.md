@@ -18,8 +18,7 @@ The gateway is built on [4EVERLAND](https://4everland.org) for two services:
 - **Dedicated gateway** — an IPFS content gateway with no rate limits, used as the primary source
   for proxied content. The owner's node and a dedicated Filebase gateway serve as fallback.
 
-Both are optional — without RPC keys, resolution falls back to public RPCs; without the dedicated
-gateway, content is served from the owner's node and the Filebase fallback gateway.
+Both are optional; Configuration below describes the behavior without them.
 
 The worker is **pin-free**: it serves content but never pins. Pinning of owned content happens at
 deploy time in the site repo, not in the gateway.

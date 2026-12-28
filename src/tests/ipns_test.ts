@@ -231,9 +231,9 @@ Deno.test("resolveIpnsToCid: an aborted caller does not poison the cache", async
       calls <= IPFS_GATEWAY_FALLBACKS.length + 1 ? gatewayResponse(null) : gatewayResponse(CID),
     );
   });
-  const ctrl = new AbortController();
-  ctrl.abort();
-  assertEquals(await resolveIpnsToCid(peerId, ctrl.signal), null);
+  const controller = new AbortController();
+  controller.abort();
+  assertEquals(await resolveIpnsToCid(peerId, controller.signal), null);
   const afterAbort = calls;
   assertEquals(await resolveIpnsToCid(peerId), CID);
   assert(calls > afterAbort);
@@ -324,7 +324,6 @@ Deno.test("resolveIpnsToCid: a failed race is served stale in its SWR window, th
     assertEquals(await resolveIpnsToCid(peerId), null);
     assertEquals(calls, firstCalls);
 
-    // Past the fresh TTL, inside the stale window (fresh TTL × SWR_STALE_FACTOR).
     clock += TTL.CID_RESOLUTION_ERROR * SWR_STALE_FACTOR / 2;
     holdProbes = true;
     assertEquals(await resolveIpnsToCid(peerId), null);

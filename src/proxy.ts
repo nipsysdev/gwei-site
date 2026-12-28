@@ -166,8 +166,8 @@ export function resolveIpnsToCid(
 }
 
 async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string | null> {
-  // The routing V1 endpoint's CDN serves records for days past freshness, while
-  // the owner's node holds the new record first, so the node is asked first.
+  // The owner's node holds fresh IPNS records first, so it is asked first.
+  // The routing V1 CDN serves records for days past freshness.
   const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
   if (cid) return cid;
   const routed = await resolveViaRoutingV1(peerId);
@@ -242,7 +242,7 @@ function extractCid(response: Response): string | null {
     const pathnameMatch = url.pathname.match(/\/ipfs\/(baf[a-z2-7]+)/i);
     if (pathnameMatch && CIDV1_RE.test(pathnameMatch[1])) return pathnameMatch[1];
   } catch {
-    // r.url not parseable — ignore
+    // response.url not parseable — ignore
   }
   return null;
 }
@@ -270,7 +270,7 @@ async function resolveViaGatewayHead(
       return cid;
     }
   } catch {
-    // timeout, abort, or network error
+    return null;
   }
   return null;
 }
