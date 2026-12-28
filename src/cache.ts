@@ -51,8 +51,6 @@ export function cacheGet<T>(key: string): T | undefined {
  * Store a value with a TTL (ms). Writes to L1 synchronously and to L2 via
  * write-behind (fire-and-forget, non-fatal). Stays `void` so callers are
  * unaffected — true write-through would require making this async.
- *
- * The SWR stale window is `ttlMs × staleFactor`.
  */
 export function cacheSet<T>(
   key: string,

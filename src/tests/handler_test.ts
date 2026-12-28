@@ -2,9 +2,9 @@ import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { escapeHtml, handle, harden } from "../handler.ts";
 import { cacheClear } from "../cache.ts";
+import { CONTENT_BROWSER_MAX_AGE, CONTENT_EDGE_MAX_AGE, SECURITY_HEADERS } from "../constants.ts";
 import { ConfigBuilder, resetConfig, setConfig } from "../config.ts";
 
-/** Reset all caches between tests to ensure isolation. */
 function resetState() {
   cacheClear();
 }
@@ -46,7 +46,6 @@ const EMPTY_CONTENTHASH = "0x" +
 // Unsupported codec (e601 = multicodec 0xe6, not IPFS/IPNS/Swarm).
 const UNSUPPORTED_CONTENTHASH = contenthashResponse("e60101701220" + "0".repeat(64));
 
-/** Build a mock RPC JSON response. */
 function rpcResponse(result: string): Response {
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), {
     status: 200,
@@ -54,7 +53,6 @@ function rpcResponse(result: string): Response {
   });
 }
 
-/** Build a mock gateway response. */
 function gatewayResponse(body = "<h1>Hello from IPFS</h1>"): Response {
   return new Response(body, {
     status: 200,
@@ -62,12 +60,10 @@ function gatewayResponse(body = "<h1>Hello from IPFS</h1>"): Response {
   });
 }
 
-/** Whether a URL targets one of the configured RPC endpoints. */
 function isRpcUrl(url: string): boolean {
   return url.includes("0xrpc.io") || url.includes("publicnode") || url.includes("4everland.org");
 }
 
-/** Resolve a fetch input to its URL string. */
 function urlOf(input: URL | Request | string): string {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
@@ -148,7 +144,10 @@ Deno.test("proxied responses carry the security header set", async () => {
 
   assertEquals(res.headers.get("x-content-type-options"), "nosniff");
   assertEquals(res.headers.get("access-control-allow-origin"), "*");
-  assertEquals(res.headers.get("strict-transport-security"), "max-age=31536000");
+  assertEquals(
+    res.headers.get("strict-transport-security"),
+    SECURITY_HEADERS["strict-transport-security"],
+  );
 });
 
 Deno.test("proxied responses carry exact tracking headers", async () => {
@@ -168,10 +167,10 @@ Deno.test("proxied responses carry browser + edge cache directives", async () =>
   const res = await handle(new Request("http://xav.gwei.site/"));
 
   const browserCache = res.headers.get("cache-control") ?? "";
-  assertStringIncludes(browserCache, "max-age=60");
+  assertStringIncludes(browserCache, `max-age=${CONTENT_BROWSER_MAX_AGE}`);
   assertStringIncludes(browserCache, "must-revalidate");
   const cdnCache = res.headers.get("deno-cdn-cache-control") ?? "";
-  assertStringIncludes(cdnCache, "s-maxage=60");
+  assertStringIncludes(cdnCache, `s-maxage=${CONTENT_EDGE_MAX_AGE}`);
 });
 
 Deno.test("resolution cache: a second request for the same name skips RPC", async () => {
@@ -400,7 +399,7 @@ Deno.test("stampede protection: concurrent requests share one resolution", async
     handle(new Request("http://burst.gwei.site/d")),
   ]);
 
-  for (const r of results) assertEquals(r.status, 200);
+  for (const result of results) assertEquals(result.status, 200);
   assertEquals(state.rpcCalls, 2);
 });
 

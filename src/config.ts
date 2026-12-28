@@ -30,6 +30,7 @@ export class ConfigBuilder {
   #customDomains: ReadonlyMap<string, string> = new Map();
 
   static fromEnv(): ConfigBuilder {
+    // Env-derived values (keys, tokens) live here, never in constants.ts.
     return new ConfigBuilder()
       .rpcKey(Deno.env.get("RPC_KEY") ?? "")
       .rpcKeyFallback(Deno.env.get("RPC_KEY_FALLBACK") ?? "")

@@ -1,7 +1,3 @@
-// Static configuration: protocol addresses, timeouts, TTLs, gateway lists,
-// encoding tables, and presentation templates. These NEVER vary between
-// environments. Env-derived values (keys, tokens) live in src/config.ts.
-
 // NameNFT contract address (same on Mainnet & Sepolia)
 export const NAMENFT = "0x9D51D507BC7264d4fE8Ad1cf7Fe191933A0a81d6";
 
@@ -27,7 +23,7 @@ export const TTL = {
   CONTENTHASH_RESOLUTION: 300_000, // positive contenthash resolution
   CONTENTHASH_RESOLUTION_ERROR: 60_000, // negative contenthash resolution (none, unsupported codec)
   RPC_ERROR: 5_000, // transient RPC error
-  CID_RESOLUTION: 5 * 60_000, // positive IPNS→CID (5 min, served only within this fresh window)
+  CID_RESOLUTION: 5 * 60_000, // positive IPNS→CID, served only within this fresh window
   CID_RESOLUTION_ERROR: 60_000, // no CID recovered (transient gateway blip)
 } as const;
 
@@ -49,12 +45,7 @@ export const SWARM_GATEWAYS = [
   "https://download.gateway.ethswarm.org",
 ];
 
-// Stale-while-revalidate (SWR) factor
-// Used to calculate the time window during which the stale value will
-// still be served while a fire-and-forget background refresh is triggered.
-// The stale window is `fresh TTL × SWR_STALE_FACTOR`. E.g. factor 2.0 with a
-// 300s fresh TTL → 300s fresh + 300s stale (600s total before we have to wait
-// for a refresh before serving the value)
+// The stale window is fresh TTL x SWR_STALE_FACTOR, served while a background refresh runs.
 export const SWR_STALE_FACTOR = 2.0;
 // Stale factor that disables stale serving: the stale window collapses to zero,
 // so a value is never served past its fresh TTL.
@@ -72,7 +63,7 @@ export const CONTENT_BROWSER_CACHE_CONTROL =
   `public, max-age=${CONTENT_BROWSER_MAX_AGE}, must-revalidate`;
 export const CONTENT_EDGE_CACHE_CONTROL = `public, s-maxage=${CONTENT_EDGE_MAX_AGE}`;
 
-// EVM Function selectors (4-byte hex, no 0x prefix) ---
+// EVM Function selectors
 export const SEL_COMPUTEID = "fb021939"; // computeid(string): name → tokenId
 export const SEL_CONTENTHASH = "cb323d76"; // contenthash(uint256): tokenId → contenthash
 
@@ -80,7 +71,7 @@ export const SEL_CONTENTHASH = "cb323d76"; // contenthash(uint256): tokenId → 
 export const B32 = "abcdefghijklmnopqrstuvwxyz234567"; // RFC 4648 lowercase
 export const B36 = "0123456789abcdefghijklmnopqrstuvwxyz";
 
-// EIP-1577 contenthash codec (hex multicodec prefixes, no 0x) ---
+// EIP-1577 contenthash codec (hex multicodec prefixes, no 0x)
 export const CODEC_IPFS = "e301"; // CIDv1 → base32 multibase `b`
 export const CODEC_IPNS = "e501"; // libp2p-key CIDv1 → base36 multibase `k`
 export const CODEC_SWARM = "e40101fa011b20"; // 32-byte Swarm reference
@@ -93,7 +84,6 @@ export const CACHE_KEYS = {
   IPNS_CID: "ipns2cid:", // IPNS peer-id → current CIDv1
 } as const;
 
-// --- Domain ---
 export const APEX_DOMAIN = ".gwei.site";
 
 // Security headers pinned to every subdomain
@@ -105,7 +95,6 @@ export const SECURITY_HEADERS: Record<string, string> = {
   "cross-origin-resource-policy": "cross-origin",
 };
 
-// --- Presentation (error/info page template) ---
 export const PAGE_STYLES =
   "body{background:#0a0a0a;color:#e8e8e0;font-family:Helvetica,Arial,sans-serif;" +
   "min-height:100vh;display:flex;flex-direction:column;align-items:center;" +

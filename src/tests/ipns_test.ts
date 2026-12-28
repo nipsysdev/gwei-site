@@ -360,12 +360,12 @@ Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolu
     );
   });
 
-  const [a, b] = await Promise.all([
+  const [firstCid, secondCid] = await Promise.all([
     resolveIpnsToCid(peerId),
     resolveIpnsToCid(peerId),
   ]);
 
-  assertEquals([a, b], [CID, CID]);
+  assertEquals([firstCid, secondCid], [CID, CID]);
   assertEquals(calls, IPFS_GATEWAY_FALLBACKS.length + 1);
 });
 

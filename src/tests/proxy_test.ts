@@ -141,8 +141,8 @@ Deno.test("proxyContent: every proxied response carries the same revalidating ca
     () => Promise.resolve(new Response("<h1>ok</h1>", { status: 200 })),
   );
   const ipns = await proxyContent("ipns", "k51qziOnePolicy", "xav.gwei", "/", "", "*/*");
-  assertEquals(ipns?.headers.get("cache-control"), "public, max-age=60, must-revalidate");
-  assertEquals(ipns?.headers.get("deno-cdn-cache-control"), "public, s-maxage=60");
+  assertEquals(ipns?.headers.get("cache-control"), CONTENT_BROWSER_CACHE_CONTROL);
+  assertEquals(ipns?.headers.get("deno-cdn-cache-control"), CONTENT_EDGE_CACHE_CONTROL);
   const ipfs = await proxyContent("ipfs", "bafyfake", "xav.gwei", "/", "", "*/*");
   assertEquals(ipfs?.headers.get("cache-control"), CONTENT_BROWSER_CACHE_CONTROL);
   assertEquals(ipfs?.headers.get("deno-cdn-cache-control"), CONTENT_EDGE_CACHE_CONTROL);
