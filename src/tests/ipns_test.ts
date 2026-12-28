@@ -1,23 +1,13 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { _setClockForTests, _setKvForTests, cacheClear, cacheSet } from "../cache.ts";
-import {
-  CACHE_KEYS,
-  IPFS_GATEWAY_FALLBACKS,
-  OWN_NODE_GATEWAY,
-  SWR_STALE_FACTOR,
-  TTL,
-} from "../constants.ts";
+import { CACHE_KEYS, OWN_NODE_GATEWAY, SWR_STALE_FACTOR, TTL } from "../constants.ts";
 import { proxyContent, resolveIpnsToCid } from "../proxy.ts";
+import { urlOf } from "./test_support.ts";
 
 // A realistic base32-multibase CIDv1 (DAG-PB) used across the happy-path tests.
 const CID = "bafybeifw2wfz2np6x5q456g3gp3zhxy4pnpklqawjonaxjbwyoaxsc34jm";
 const CID_NEXT = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
-
-/** Resolve a fetch input (string | URL | Request) to its URL string. */
-function urlOf(input: URL | Request | string): string {
-  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-}
 
 /**
  * Build a public-gateway probe response. When `cid` is non-null it is carried in
@@ -79,7 +69,7 @@ Deno.test("resolveIpnsToCid: the own node is probed first and its answer short-c
   assert(urls[0].startsWith(`${OWN_NODE_GATEWAY}/ipns/`));
 });
 
-Deno.test("resolveIpnsToCid: order is own node → routing V1 → remaining gateways", async () => {
+Deno.test("resolveIpnsToCid: order is own node → routing V1, then null without touching any other gateway", async () => {
   using _s = setup();
   const calls: string[] = [];
   using _f = stub(globalThis, "fetch", (input: URL | Request | string) => {
@@ -92,15 +82,15 @@ Deno.test("resolveIpnsToCid: order is own node → routing V1 → remaining gate
       calls.push("routing-v1");
       return Promise.resolve(new Response("", { status: 500 }));
     }
-    calls.push("remaining-gateway");
+    calls.push("other-gateway");
     return Promise.resolve(gatewayResponse(CID));
   });
 
-  assertEquals(await resolveIpnsToCid("k51qziOrder"), CID);
-  assertEquals(calls, ["own-node", "routing-v1", "remaining-gateway"]);
+  assertEquals(await resolveIpnsToCid("k51qziOrder"), null);
+  assertEquals(calls, ["own-node", "routing-v1"]);
 });
 
-Deno.test("resolveIpnsToCid: routing V1 answers after the own node yields nothing, the gateway race never runs", async () => {
+Deno.test("resolveIpnsToCid: routing V1 answers after the own node yields nothing; no other gateway is probed", async () => {
   using _s = setup();
   let ownNodeCalls = 0;
   let remainingGatewayCalls = 0;
@@ -120,31 +110,6 @@ Deno.test("resolveIpnsToCid: routing V1 answers after the own node yields nothin
   assertEquals(await resolveIpnsToCid("k51qziRouted"), CID);
   assertEquals(ownNodeCalls, 1);
   assertEquals(remainingGatewayCalls, 0);
-});
-
-Deno.test("resolveIpnsToCid: routing V1 failure falls through to the gateways after the own node", async () => {
-  using _s = setup();
-  let routingCalls = 0;
-  const racedUrls: string[] = [];
-  using _f = stub(globalThis, "fetch", (input: URL | Request | string) => {
-    const url = urlOf(input);
-    if (url.startsWith(`${OWN_NODE_GATEWAY}/`)) {
-      return Promise.resolve(gatewayResponse(null));
-    }
-    if (url.includes("delegated-ipfs.dev")) {
-      routingCalls++;
-      return Promise.resolve(new Response("", { status: 500 }));
-    }
-    racedUrls.push(url);
-    return Promise.resolve(gatewayResponse(CID));
-  });
-
-  assertEquals(await resolveIpnsToCid("k51qziFallback"), CID);
-  assertEquals(routingCalls, 1);
-  assert(racedUrls.length > 0);
-  for (const url of racedUrls) {
-    assert(!url.startsWith(`${OWN_NODE_GATEWAY}/`));
-  }
 });
 
 Deno.test("resolveIpnsToCid: returns null when no gateway exposes roots", async () => {
@@ -177,7 +142,7 @@ Deno.test("resolveIpnsToCid: a network failure returns null without throwing", a
 
 Deno.test("resolveIpnsToCid: etag fallback extracts the CID", async () => {
   using _s = setup();
-  // No x-ipfs-roots, but the CID is in etag (as Filebase returns it).
+  // No x-ipfs-roots, but the CID is in the etag header.
   using _f = stub(
     globalThis,
     "fetch",
@@ -207,19 +172,6 @@ Deno.test("resolveIpnsToCid: a CIDv0 root is rejected (falls back to IPNS)", asy
   assertEquals(await resolveIpnsToCid("k51qziV0Root"), null);
 });
 
-Deno.test("resolveIpnsToCid: a synchronous throw in a probe never hangs the race", async () => {
-  using _s = setup();
-  // fetch throwing synchronously (before returning a Promise) must not strand
-  // `pending` — the race must still settle to null, not hang forever.
-  using _f = stub(globalThis, "fetch", () => {
-    throw new Error("sync boom");
-  });
-  const hung = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error("race hung — pending never reached 0")), 1000)
-  );
-  assertEquals(await Promise.race([resolveIpnsToCid("k51qziSyncThrow"), hung]), null);
-});
-
 Deno.test("resolveIpnsToCid: an aborted caller does not poison the cache", async () => {
   using _s = setup();
   const peerId = "k51qziAbort";
@@ -227,9 +179,7 @@ Deno.test("resolveIpnsToCid: an aborted caller does not poison the cache", async
   // First batch (aborted probe set) yields no CID; the retry batch yields the CID.
   using _f = stub(globalThis, "fetch", () => {
     calls++;
-    return Promise.resolve(
-      calls <= IPFS_GATEWAY_FALLBACKS.length + 1 ? gatewayResponse(null) : gatewayResponse(CID),
-    );
+    return Promise.resolve(calls <= 2 ? gatewayResponse(null) : gatewayResponse(CID));
   });
   const controller = new AbortController();
   controller.abort();
@@ -285,7 +235,7 @@ Deno.test("resolveIpnsToCid: a cached mapping is not served past its 5-minute fr
   }
 });
 
-Deno.test("resolveIpnsToCid: a failed race is cached so a burst doesn't amplify", async () => {
+Deno.test("resolveIpnsToCid: a failed resolution is cached so a burst doesn't amplify", async () => {
   using _s = setup();
   const peerId = "k51qziNegCache";
   let calls = 0;
@@ -300,7 +250,7 @@ Deno.test("resolveIpnsToCid: a failed race is cached so a burst doesn't amplify"
   assertEquals(calls, firstCalls);
 });
 
-Deno.test("resolveIpnsToCid: a failed race is served stale in its SWR window, then re-resolved past it", async () => {
+Deno.test("resolveIpnsToCid: a failed resolution is served stale in its SWR window, then re-resolved past it", async () => {
   using _s = setup();
   let clock = Date.now();
   _setClockForTests(() => clock);
@@ -350,11 +300,8 @@ Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolu
     // Delay so both calls are guaranteed to be in-flight together.
     return new Promise<Response>((resolve) =>
       setTimeout(() => {
-        const isFallbackGatewayProbe = !url.startsWith(`${OWN_NODE_GATEWAY}/`) &&
-          !url.includes("delegated-ipfs.dev");
-        resolve(
-          isFallbackGatewayProbe ? gatewayResponse(CID) : gatewayResponse(null),
-        );
+        if (url.includes("delegated-ipfs.dev")) resolve(routingV1Response(CID));
+        else resolve(gatewayResponse(null));
       }, 10)
     );
   });
@@ -365,7 +312,7 @@ Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolu
   ]);
 
   assertEquals([firstCid, secondCid], [CID, CID]);
-  assertEquals(calls, IPFS_GATEWAY_FALLBACKS.length + 1);
+  assertEquals(calls, 2);
 });
 
 Deno.test("proxyContent(ipns): a resolved CID is fetched via the IPFS path", async () => {
@@ -393,7 +340,7 @@ Deno.test("proxyContent(ipns): a resolved CID is fetched via the IPFS path", asy
   assertEquals(res?.headers.get("x-ipfs-cid"), CID);
 });
 
-Deno.test("proxyContent(ipns): falls back to the IPNS path when the race yields no CID", async () => {
+Deno.test("proxyContent(ipns): falls back to the IPNS path when resolution yields no CID", async () => {
   using _s = setup();
   const peerId = "k51qziFallback";
   let gatewayUrl = "";

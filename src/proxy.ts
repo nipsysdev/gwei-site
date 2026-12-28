@@ -166,17 +166,13 @@ export function resolveIpnsToCid(
 }
 
 async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string | null> {
-  // The owner's node holds fresh IPNS records first, so it is asked first.
-  // The routing V1 CDN serves records for days past freshness.
+  // The owner's node holds fresh IPNS records. The routing V1 CDN serves records for days past
+  // freshness.
   const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
   if (cid) return cid;
   const routed = await resolveViaRoutingV1(peerId);
   if (routed) return routed;
-  return resolveViaGatewayRace(
-    peerId,
-    IPFS_GATEWAY_FALLBACKS.filter((gateway) => gateway !== OWN_NODE_GATEWAY),
-    signal,
-  );
+  return null;
 }
 
 async function resolveViaRoutingV1(peerId: string): Promise<string | null> {
@@ -273,45 +269,4 @@ async function resolveViaGatewayHead(
     return null;
   }
   return null;
-}
-
-/**
- * Fallback: race HEAD requests across the gateways; the first to expose a CID
- * wins and the rest are aborted.
- */
-function resolveViaGatewayRace(
-  peerId: string,
-  gateways: readonly string[],
-  callerSignal?: AbortSignal,
-): Promise<string | null> {
-  if (gateways.length === 0) return Promise.resolve(null);
-  const controllers = gateways.map(() => new AbortController());
-
-  return new Promise<string | null>((resolve) => {
-    let settled = false;
-    let pending = gateways.length;
-
-    const finish = (cid: string | null) => {
-      if (settled) return;
-      settled = true;
-      for (const controller of controllers) controller.abort();
-      resolve(cid);
-    };
-
-    gateways.forEach(async (gateway, index) => {
-      const signals: AbortSignal[] = [controllers[index].signal];
-      if (callerSignal) signals.push(callerSignal);
-      const cid = await resolveViaGatewayHead(
-        gateway,
-        peerId,
-        TIMEOUTS.IPNS_RESOLVE,
-        AbortSignal.any(signals),
-      );
-      if (cid) {
-        finish(cid);
-        return;
-      }
-      if (--pending === 0) finish(null);
-    });
-  });
 }

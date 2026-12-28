@@ -14,7 +14,7 @@ export const PUBLIC_RPCS = [
 export const TIMEOUTS = {
   RPC: 5_000, // per eth_call to an Ethereum RPC
   GATEWAY: 8_000, // per-gateway headers-phase fetch (cleared once headers arrive)
-  IPNS_RESOLVE: 12_000, // per-gateway probe in the IPNS→CID race
+  IPNS_RESOLVE: 12_000, // IPNS routing V1 request
   IPNS_OWN_NODE: 5_000, // own-node probe in the IPNS→CID resolution, so a hung node falls through quickly
 } as const;
 
@@ -30,12 +30,8 @@ export const TTL = {
 // The owner's own IPFS gateway.
 export const OWN_NODE_GATEWAY = "https://ipfs.xav.dev";
 
-// IPFS gateway fallback chain, tried in order after the configured dedicated
-// gateway. 4EVERLAND's gateway is not in the chain — it refuses HTML.
-export const IPFS_GATEWAY_FALLBACKS = [
-  OWN_NODE_GATEWAY,
-  "https://charming-brown-primate.myfilebase.com",
-];
+// Deliberately the own node alone: public and dedicated gateways refuse or do not host the site's HTML.
+export const IPFS_GATEWAY_FALLBACKS = [OWN_NODE_GATEWAY];
 
 // IPFS Routing V1 endpoint (delegated routing for IPNS resolution)
 export const ROUTING_V1_ENDPOINT = "https://delegated-ipfs.dev/routing/v1/ipns";
