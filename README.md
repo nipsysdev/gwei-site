@@ -44,7 +44,7 @@ xav.gwei.site/en/whoami
   ├─ Resolve on-chain: eth_call → contenthash → IPFS / IPNS / Swarm ref
   ├─ For IPNS: resolve to current CID via own node → routing V1 → gateway race
   ├─ Proxy content: dedicated gateway → public gateways (first 2xx wins)
-  └─ Stream + security headers + browser/edge cache directives
+  └─ Stream + security headers + revalidating browser/edge cache directives
 ```
 
 Three storage backends are supported — IPFS (CIDv1), IPNS (libp2p-key), and Swarm (bzz).
@@ -104,10 +104,9 @@ Three layers, each independently tunable in `src/constants.ts`:
   request resolves fresh instead of serving the previous mapping. Resolved via the owner's node
   first (bounded by a 5 s probe), then the IPFS Routing V1 API, with a HEAD-based gateway race over
   the remaining gateways as last fallback.
-- **Content** (HTTP responses) — content reached through a mutable name (IPNS, Swarm, or a custom
-  domain mapped to a name): browser 60 s + must-revalidate, edge 60 s, no stale-while-revalidate.
-  Content addressed by a direct CID path (immutable): browser 60 s freshness + 1-day SWR; Deno
-  Deploy edge: 300 s + 1-day SWR.
+- **Content** (HTTP responses) — every proxied response is served under a name whose target can
+  change (an on-chain update, an IPNS publish, or a Swarm publish), so browser and edge revalidate
+  instead of serving stale: browser 60 s + must-revalidate, edge 60 s.
 
 ## Deployment
 

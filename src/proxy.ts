@@ -1,11 +1,9 @@
 import { getConfig } from "./config.ts";
 import {
   CACHE_KEYS,
-  IMMUTABLE_CONTENT_BROWSER_CACHE_CONTROL,
-  IMMUTABLE_CONTENT_EDGE_CACHE_CONTROL,
+  CONTENT_BROWSER_CACHE_CONTROL,
+  CONTENT_EDGE_CACHE_CONTROL,
   IPFS_GATEWAY_FALLBACKS,
-  MUTABLE_CONTENT_BROWSER_CACHE_CONTROL,
-  MUTABLE_CONTENT_EDGE_CACHE_CONTROL,
   ROUTING_V1_ENDPOINT,
   SWARM_GATEWAYS,
   SWR_NO_STALE_FACTOR,
@@ -28,16 +26,6 @@ export async function proxyContent(
   search: string,
   accept: string,
 ): Promise<Response | null> {
-  // Content addressed by a direct CID path is immutable; everything reached
-  // through a name (an IPNS name or a Swarm manifest) can change on publish.
-  const immutable = kind === "ipfs";
-  const browserCacheControl = immutable
-    ? IMMUTABLE_CONTENT_BROWSER_CACHE_CONTROL
-    : MUTABLE_CONTENT_BROWSER_CACHE_CONTROL;
-  const edgeCacheControl = immutable
-    ? IMMUTABLE_CONTENT_EDGE_CACHE_CONTROL
-    : MUTABLE_CONTENT_EDGE_CACHE_CONTROL;
-
   if (kind === "ipns") {
     const cid = await resolveIpnsToCid(ref);
     if (cid) {
@@ -52,8 +40,6 @@ export async function proxyContent(
         pathname,
         search,
         accept,
-        browserCacheControl,
-        edgeCacheControl,
       );
     }
     return fetchViaGateways(
@@ -65,8 +51,6 @@ export async function proxyContent(
       pathname,
       search,
       accept,
-      browserCacheControl,
-      edgeCacheControl,
     );
   }
 
@@ -80,8 +64,6 @@ export async function proxyContent(
       pathname,
       search,
       accept,
-      browserCacheControl,
-      edgeCacheControl,
     );
   }
 
@@ -95,8 +77,6 @@ export async function proxyContent(
     pathname,
     search,
     accept,
-    browserCacheControl,
-    edgeCacheControl,
   );
 }
 
@@ -109,8 +89,6 @@ async function fetchViaGateways(
   pathname: string,
   search: string,
   accept: string,
-  browserCacheControl: string,
-  edgeCacheControl: string,
 ): Promise<Response | null> {
   for (const gw of gateways) {
     const controller = new AbortController();
@@ -142,8 +120,8 @@ async function fetchViaGateways(
       headers.delete("transfer-encoding");
       headers.delete("connection");
       headers.delete("content-disposition");
-      headers.set("cache-control", browserCacheControl);
-      headers.set("deno-cdn-cache-control", edgeCacheControl);
+      headers.set("cache-control", CONTENT_BROWSER_CACHE_CONTROL);
+      headers.set("deno-cdn-cache-control", CONTENT_EDGE_CACHE_CONTROL);
       // Header values are ByteStrings. Percent-encoding preserves UTF-8 names while leaving
       // ordinary ASCII names unchanged.
       headers.set("x-gwei-name", encodeURIComponent(name));

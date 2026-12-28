@@ -59,28 +59,15 @@ export const SWR_NO_STALE_FACTOR = 0;
 
 // Browser freshness window (used in header as max-age)
 export const CONTENT_BROWSER_MAX_AGE = 60; // seconds
-// Browser SWR window (used in header as stale-while-revalidate)
-export const CONTENT_BROWSER_STALE = 86_400; // seconds (1 day)
 // Deno Deploy edge CDN (shared cache) freshness window
-export const CONTENT_EDGE_MAX_AGE = 300; // seconds
-// Deno Deploy edge CDN SWR window
-export const CONTENT_EDGE_STALE = 86_400; // seconds (1 day)
-// Deno Deploy edge CDN freshness window for content served through a mutable name
-export const MUTABLE_CONTENT_EDGE_MAX_AGE = 60; // seconds
+export const CONTENT_EDGE_MAX_AGE = 60; // seconds
 
-// Cache-control policies, split by how the content was addressed. Content
-// reached through a mutable name (an IPNS name, a Swarm manifest, or a custom
-// domain mapped to a name) revalidates quickly so a publish shows up within a
-// minute; content addressed by a direct CID path is immutable and keeps the
-// long stale-while-revalidate policy.
-export const MUTABLE_CONTENT_BROWSER_CACHE_CONTROL =
+// Every proxied response is served under a name whose target can change (an
+// on-chain update, an IPNS publish, or a Swarm publish), so browser and edge
+// revalidate instead of serving stale.
+export const CONTENT_BROWSER_CACHE_CONTROL =
   `public, max-age=${CONTENT_BROWSER_MAX_AGE}, must-revalidate`;
-export const MUTABLE_CONTENT_EDGE_CACHE_CONTROL =
-  `public, s-maxage=${MUTABLE_CONTENT_EDGE_MAX_AGE}`;
-export const IMMUTABLE_CONTENT_BROWSER_CACHE_CONTROL =
-  `public, max-age=${CONTENT_BROWSER_MAX_AGE}, stale-while-revalidate=${CONTENT_BROWSER_STALE}`;
-export const IMMUTABLE_CONTENT_EDGE_CACHE_CONTROL =
-  `public, s-maxage=${CONTENT_EDGE_MAX_AGE}, stale-while-revalidate=${CONTENT_EDGE_STALE}`;
+export const CONTENT_EDGE_CACHE_CONTROL = `public, s-maxage=${CONTENT_EDGE_MAX_AGE}`;
 
 // EVM Function selectors (4-byte hex, no 0x prefix) ---
 export const SEL_COMPUTEID = "fb021939"; // computeid(string): name → tokenId
