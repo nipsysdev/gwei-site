@@ -31,10 +31,14 @@ export const TTL = {
   CID_RESOLUTION_ERROR: 60_000, // no CID recovered (transient gateway blip)
 } as const;
 
+// The owner's own IPFS gateway. Probed first for IPNS resolution (it
+// re-publishes immediately) and the head of the public fallback chain.
+export const OWN_NODE_GATEWAY = "https://ipfs.xav.dev";
+
 // IPFS gateway fallback chain, tried in order after the configured dedicated
 // gateway. 4EVERLAND's gateway is not in the chain — it refuses HTML.
 export const IPFS_GATEWAY_FALLBACKS = [
-  "https://ipfs.xav.dev",
+  OWN_NODE_GATEWAY,
   "https://charming-brown-primate.myfilebase.com",
 ];
 

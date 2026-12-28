@@ -1,8 +1,8 @@
 // Unit tests for IPNS → CIDv1 resolution (src/proxy.ts) and its integration with
 // the content proxy.
 //
-// Resolution order is: the own node (first entry of IPFS_GATEWAY_FALLBACKS,
-// bounded by TIMEOUTS.IPNS_OWN_NODE), then the routing V1 endpoint, then a
+// Resolution order is: the own node (OWN_NODE_GATEWAY, bounded by
+// TIMEOUTS.IPNS_OWN_NODE), then the routing V1 endpoint, then a
 // HEAD-probe race over the remaining gateways. Fetch is stubbed via
 // `stub(globalThis, "fetch", …)`. To keep caching assertions deterministic
 // across the L1/L2 tiers, tests force the KV tier off and reset all state
@@ -12,7 +12,13 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import { stub } from "jsr:@std/testing@1/mock";
 import { _setClockForTests, _setKvForTests, cacheClear, cacheSet } from "../cache.ts";
-import { CACHE_KEYS, IPFS_GATEWAY_FALLBACKS, SWR_STALE_FACTOR, TTL } from "../constants.ts";
+import {
+  CACHE_KEYS,
+  IPFS_GATEWAY_FALLBACKS,
+  OWN_NODE_GATEWAY,
+  SWR_STALE_FACTOR,
+  TTL,
+} from "../constants.ts";
 import { proxyContent, resolveIpnsToCid } from "../proxy.ts";
 
 // A realistic base32-multibase CIDv1 (DAG-PB) used across the happy-path tests.
@@ -83,7 +89,7 @@ Deno.test("resolveIpnsToCid: the own node is probed first and its answer short-c
 
   assertEquals(await resolveIpnsToCid("k51qziOwnFirst"), CID);
   assertEquals(urls.length, 1); // routing V1 and the gateway race never ran
-  assert(urls[0].startsWith(`${IPFS_GATEWAY_FALLBACKS[0]}/ipns/`));
+  assert(urls[0].startsWith(`${OWN_NODE_GATEWAY}/ipns/`));
 });
 
 Deno.test("resolveIpnsToCid: order is own node → routing V1 → remaining gateways", async () => {
@@ -91,7 +97,7 @@ Deno.test("resolveIpnsToCid: order is own node → routing V1 → remaining gate
   const calls: string[] = [];
   using _f = stub(globalThis, "fetch", (input: URL | Request | string) => {
     const url = urlOf(input);
-    if (url.startsWith(`${IPFS_GATEWAY_FALLBACKS[0]}/`)) {
+    if (url.startsWith(`${OWN_NODE_GATEWAY}/`)) {
       calls.push("own-node");
       return Promise.resolve(gatewayResponse(null));
     }
@@ -113,7 +119,7 @@ Deno.test("resolveIpnsToCid: routing V1 answers after the own node yields nothin
   let remainingGatewayCalls = 0;
   using _f = stub(globalThis, "fetch", (input: URL | Request | string) => {
     const url = urlOf(input);
-    if (url.startsWith(`${IPFS_GATEWAY_FALLBACKS[0]}/`)) {
+    if (url.startsWith(`${OWN_NODE_GATEWAY}/`)) {
       ownNodeCalls++;
       return Promise.resolve(gatewayResponse(null));
     }
@@ -135,7 +141,7 @@ Deno.test("resolveIpnsToCid: routing V1 failure falls through to the gateways af
   const racedUrls: string[] = [];
   using _f = stub(globalThis, "fetch", (input: URL | Request | string) => {
     const url = urlOf(input);
-    if (url.startsWith(`${IPFS_GATEWAY_FALLBACKS[0]}/`)) {
+    if (url.startsWith(`${OWN_NODE_GATEWAY}/`)) {
       return Promise.resolve(gatewayResponse(null));
     }
     if (url.includes("delegated-ipfs.dev")) {
@@ -151,7 +157,7 @@ Deno.test("resolveIpnsToCid: routing V1 failure falls through to the gateways af
   assert(racedUrls.length > 0);
   // the race covers only the gateways after the own node
   for (const url of racedUrls) {
-    assert(!url.startsWith(`${IPFS_GATEWAY_FALLBACKS[0]}/`));
+    assert(!url.startsWith(`${OWN_NODE_GATEWAY}/`));
   }
 });
 
@@ -374,7 +380,7 @@ Deno.test("resolveIpnsToCid: concurrent calls for the same peer share one resolu
     // Delay so both calls are guaranteed to be in-flight together.
     return new Promise<Response>((resolve) =>
       setTimeout(() => {
-        const answered = !url.startsWith(`${IPFS_GATEWAY_FALLBACKS[0]}/`) &&
+        const answered = !url.startsWith(`${OWN_NODE_GATEWAY}/`) &&
           !url.includes("delegated-ipfs.dev");
         resolve(answered ? gatewayResponse(CID) : gatewayResponse(null));
       }, 10)

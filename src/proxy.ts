@@ -4,6 +4,7 @@ import {
   CONTENT_BROWSER_CACHE_CONTROL,
   CONTENT_EDGE_CACHE_CONTROL,
   IPFS_GATEWAY_FALLBACKS,
+  OWN_NODE_GATEWAY,
   ROUTING_V1_ENDPOINT,
   SWARM_GATEWAYS,
   SWR_NO_STALE_FACTOR,
@@ -168,14 +169,15 @@ async function resolveIpns(peerId: string, signal?: AbortSignal): Promise<string
   // The owner's node re-publishes immediately, while the routing V1 endpoint's
   // CDN serves records for up to two days past their freshness, so the node is
   // asked first; a hung node falls through within IPNS_OWN_NODE.
-  const ownNode = IPFS_GATEWAY_FALLBACKS[0];
-  if (ownNode) {
-    const cid = await resolveViaGatewayHead(ownNode, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
-    if (cid) return cid;
-  }
+  const cid = await resolveViaGatewayHead(OWN_NODE_GATEWAY, peerId, TIMEOUTS.IPNS_OWN_NODE, signal);
+  if (cid) return cid;
   const routed = await resolveViaRoutingV1(peerId);
   if (routed) return routed;
-  return resolveViaGatewayRace(peerId, IPFS_GATEWAY_FALLBACKS.slice(1), signal);
+  return resolveViaGatewayRace(
+    peerId,
+    IPFS_GATEWAY_FALLBACKS.filter((gateway) => gateway !== OWN_NODE_GATEWAY),
+    signal,
+  );
 }
 
 async function resolveViaRoutingV1(peerId: string): Promise<string | null> {
